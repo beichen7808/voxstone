@@ -1,6 +1,17 @@
 import Foundation
 import CryptoKit
 
+/// 内测包开关：编译时注入 BETA_UNLOCK 后默认已激活并解锁全部功能。
+enum BetaMode {
+    static var isEnabled: Bool {
+#if BETA_UNLOCK
+        return true
+#else
+        return false
+#endif
+    }
+}
+
 /// 邀请码激活：本地 HMAC 校验，无需服务器
 /// 邀请码格式：HZ + 4 位编号 + "-" + 8 位签名，例如 HZ0001-AB12CD34
 final class ActivationManager {
@@ -10,8 +21,8 @@ final class ActivationManager {
     private let secret = "VoiceInput-Seed-2026-7f3a9c"
     private let prefix = "HZ"
 
-    var isActivated: Bool { d.bool(forKey: "activation.activated") }
-    var isFounderVIP: Bool { d.bool(forKey: "activation.founder") }
+    var isActivated: Bool { BetaMode.isEnabled || d.bool(forKey: "activation.activated") }
+    var isFounderVIP: Bool { BetaMode.isEnabled || d.bool(forKey: "activation.founder") }
     var currentCode: String { d.string(forKey: "activation.code") ?? "" }
 
     /// 生成指定编号的邀请码

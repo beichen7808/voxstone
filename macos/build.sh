@@ -8,8 +8,14 @@ APP_BUNDLE="$HOME/Applications/语砚 VoxStone.app"
 OLD_APP_BUNDLE="$HOME/Applications/VoiceInput.app"
 
 # 使用 SwiftPM 构建（WhisperKit 依赖），同时产出 arm64 和 x86_64
-swift build -c release --arch arm64 --arch x86_64
-BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+SWIFT_FLAGS=()
+if [ "${BETA_UNLOCK:-}" = "1" ] || [ "${BETA_UNLOCK:-}" = "true" ]; then
+    SWIFT_FLAGS+=(-Xswiftc -DBETA_UNLOCK)
+    echo "内测模式：BETA_UNLOCK"
+fi
+
+swift build -c release --arch arm64 --arch x86_64 "${SWIFT_FLAGS[@]}"
+BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 "${SWIFT_FLAGS[@]}" --show-bin-path)"
 
 rm -rf "$APP_BUNDLE"
 rm -rf "$OLD_APP_BUNDLE"
