@@ -35,7 +35,13 @@ cd macos
 ./build.sh
 ```
 
-产物安装到 `~/Applications/语砚 VoxStone.app`，为 arm64 + x86_64 通用二进制。首次运行需要授予：
+产物安装到 `~/Applications/语砚 VoxStone.app`，为 arm64 + x86_64 通用二进制。可以这样确认：
+
+```bash
+lipo -info "~/Applications/语砚 VoxStone.app/Contents/MacOS/VoiceInput"
+```
+
+首次运行需要授予：
 
 - 麦克风权限
 - 辅助功能权限（用于把文字输入到当前应用）
@@ -65,16 +71,24 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 
 在 Actions 对应运行页面底部下载产物。artifact 默认保留 90 天。
 
+## 构建验证
+
+最近一次 `main` 分支 CI 的结果：
+
+- macOS：产出 arm64 + x86_64 通用二进制，`lipo -archs` 校验两个架构都存在；DMG 可正常挂载，`codesign --verify` 通过（ad-hoc 签名）
+- Windows：Core 构建和单元测试通过，win-x64 自包含发布成功
+- macOS 产物尚未在 Intel 实机验证运行时行为
+
 ## 发布版本
 
 推送 `v*` 格式的 tag 会自动构建并创建 GitHub Release：
 
 ```bash
-git tag v1.4.1
-git push origin v1.4.1
+git tag v1.4.3
+git push origin v1.4.3
 ```
 
-工作流会把 tag 版本写入 App 的 `CFBundleShortVersionString`，并把 `VoxStone-macos.dmg` 附加到 Release。
+工作流会把 tag 版本写入 App 的 `CFBundleShortVersionString`，并把 `VoxStone-macos.dmg` 附加到 Release。已发布版本见 [Releases](https://github.com/beichen7808/voxstone/releases)。
 
 ## 签名与分发
 
