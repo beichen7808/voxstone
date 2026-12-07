@@ -90,14 +90,33 @@ jobs:
           xcrun stapler validate "$APP_BUNDLE"
           rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/notarize.zip"
 
-      - name: Package artifact
+      - name: Create DMG
         run: |
-          ditto -c -k --keepParent "$HOME/Applications/语砚 VoxStone.app" VoxStone-macos.zip
-          ls -lh VoxStone-macos.zip
+          APP_BUNDLE="$HOME/Applications/语砚 VoxStone.app"
+          STAGING="$RUNNER_TEMP/dmg"
+          mkdir -p "$STAGING"
+          cp -R "$APP_BUNDLE" "$STAGING/"
+          ln -s /Applications "$STAGING/Applications"
+          cat > "$STAGING/安装说明.txt" <<'EOF'
+          语砚 VoxStone 安装说明
+
+          1. 把「语砚 VoxStone.app」拖到 Applications 文件夹。
+          2. 首次打开如果提示“无法验证开发者”：
+             打开 系统设置 → 隐私与安全性，在“安全性”区域点击“仍要打开”，
+             输入密码后再次确认。
+             也可以在终端执行：
+             xattr -d com.apple.quarantine "/Applications/语砚 VoxStone.app"
+          3. 首次使用按提示授予麦克风权限和辅助功能权限。
+          4. 如果快捷键无反应，请检查菜单栏图标和“辅助功能”授权。
+
+          此版本为 ad-hoc 签名，未经过 Apple 公证。
+          EOF
+          hdiutil create -volname "语砚 VoxStone" -srcfolder "$STAGING" -ov -format UDZO VoxStone-macos.dmg
+          ls -lh VoxStone-macos.dmg
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: VoxStone-macos
-          path: macos/VoxStone-macos.zip
+          path: macos/VoxStone-macos.dmg
           if-no-files-found: error
