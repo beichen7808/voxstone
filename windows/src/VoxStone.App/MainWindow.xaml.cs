@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
         Title = "语砚 VoxStone";
         AppWindow.Resize(new Windows.Graphics.SizeInt32(680, 800));
         AppWindow.Closing += OnClosing;
+        _app.Controller.StatsChanged += () => DispatcherQueue.TryEnqueue(RefreshStats);
         RootGrid.Loaded += (_, _) => Populate();
     }
 
@@ -65,6 +66,7 @@ public sealed partial class MainWindow : Window
             StartupToggle.IsOn = StartupService.IsEnabled();
             OverlayToggle.IsOn = _app.Settings.ShowOverlay;
             ClipboardToggle.IsOn = _app.Settings.UseClipboardPaste;
+            AutoSendToggle.IsOn = _app.Settings.AutoSend;
         }
         finally
         {
@@ -72,6 +74,7 @@ public sealed partial class MainWindow : Window
         }
 
         RefreshModelStatus();
+        RefreshStats();
 
         if (_app.HotkeyError is not null)
         {
@@ -153,6 +156,54 @@ public sealed partial class MainWindow : Window
 
         _app.Settings.UseClipboardPaste = ClipboardToggle.IsOn;
         _app.SettingsStore.Save(_app.Settings);
+    }
+
+    private void AutoSendToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_initializing)
+        {
+            return;
+        }
+
+        _app.Settings.AutoSend = AutoSendToggle.IsOn;
+        _app.SettingsStore.Save(_app.Settings);
+    }
+
+    private void RefreshStats()
+    {
+        var stats = _app.Stats.Load();
+        var today = stats.Day(DateTime.Now);
+
+        TotalCountText.Text = stats.TotalCount.ToString();
+        TotalCharsText.Text = stats.TotalChars.ToString();
+        TotalSavedText.Text = FormatSaved(UsageStats.SavedSeconds(stats.TotalChars));
+
+        TodayCountText.Text = (today?.Count ?? 0).ToString();
+        TodayCharsText.Text = (today?.Chars ?? 0).ToString();
+        TodaySavedText.Text = FormatSaved(UsageStats.SavedSeconds(today?.Chars ?? 0));
+    }
+
+    private static string FormatSaved(double seconds)
+    {
+        if (seconds <= 0)
+        {
+            return "0 分钟";
+        }
+
+        var minutes = (int)Math.Round(seconds / 60, MidpointRounding.AwayFromZero);
+        if (minutes < 1)
+        {
+            return "<1 分钟";
+        }
+
+        if (minutes < 60)
+        {
+            return $"{minutes} 分钟";
+        }
+
+        var hours = minutes / 60;
+        var rest = minutes % 60;
+        return rest == 0 ? $"{hours} 小时" : $"{hours} 小时 {rest} 分";
     }
 
     private async void DownloadButton_Click(object sender, RoutedEventArgs e)

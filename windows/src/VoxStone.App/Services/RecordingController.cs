@@ -19,6 +19,7 @@ public sealed class RecordingController
     private readonly WhisperService _whisper;
     private readonly TextInjector _injector;
     private readonly AppSettings _settings;
+    private readonly UsageStatsStore _stats;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IntPtr _targetWindow;
     private CancellationTokenSource? _previewCts;
@@ -28,12 +29,14 @@ public sealed class RecordingController
         AudioCaptureService audio,
         WhisperService whisper,
         TextInjector injector,
-        AppSettings settings)
+        AppSettings settings,
+        UsageStatsStore stats)
     {
         _audio = audio;
         _whisper = whisper;
         _injector = injector;
         _settings = settings;
+        _stats = stats;
 
         _audio.LevelChanged += (_, level) =>
         {
@@ -52,6 +55,9 @@ public sealed class RecordingController
 
     /// <summary>录音中的实时识别文字，用于悬浮条预览。</summary>
     public event Action<string>? PartialText;
+
+    /// <summary>用量统计发生变化。</summary>
+    public event Action? StatsChanged;
 
     public RecordingState State { get; private set; } = RecordingState.Idle;
 
@@ -156,6 +162,21 @@ public sealed class RecordingController
             if (!injected)
             {
                 Message?.Invoke("文本上屏失败");
+                return;
+            }
+
+            _stats.Record(text.Length);
+            StatsChanged?.Invoke();
+
+            if (_settings.AutoSend)
+            {
+                await Task.Delay(120).ConfigureAwait(true);
+                var sent = _injector.SendEnter();
+                AppLog.Info($"自动发送回车：{sent}");
+                if (!sent)
+                {
+                    Message?.Invoke("自动发送失败");
+                }
             }
         }
         catch (Exception ex)

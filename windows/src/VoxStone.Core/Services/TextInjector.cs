@@ -38,6 +38,30 @@ public sealed class TextInjector
         return injected;
     }
 
+    /// <summary>模拟一次回车键，用于「说完自动发送」。</summary>
+    public bool SendEnter()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        var inputs = new[]
+        {
+            CreateVirtualKeyInput(0x0D, keyUp: false), // Enter
+            CreateVirtualKeyInput(0x0D, keyUp: true),
+        };
+
+        var sent = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
+        if (sent != inputs.Length)
+        {
+            AppLog.Error($"发送回车失败：{sent}/{inputs.Length}，错误码 {Marshal.GetLastWin32Error()}");
+            return false;
+        }
+
+        return true;
+    }
+
     private static bool SendUnicode(string text)
     {
         const int chunkSize = 128;

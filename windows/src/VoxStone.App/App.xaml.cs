@@ -32,6 +32,8 @@ public partial class App : Application
 
     public TextInjector Injector { get; private set; } = null!;
 
+    public UsageStatsStore Stats { get; private set; } = null!;
+
     public RecordingController Controller { get; private set; } = null!;
 
     public bool IsQuitting { get; private set; }
@@ -65,7 +67,8 @@ public partial class App : Application
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
         AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
         Injector = new TextInjector();
-        Controller = new RecordingController(Audio, Whisper, Injector, Settings);
+        Stats = new UsageStatsStore();
+        Controller = new RecordingController(Audio, Whisper, Injector, Settings, Stats);
 
         Controller.StateChanged += state => _dispatcherQueue.TryEnqueue(() => ApplyState(state));
         Controller.LevelChanged += level => _dispatcherQueue.TryEnqueue(() => _overlay?.SetLevel(level));

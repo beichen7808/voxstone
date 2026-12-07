@@ -26,4 +26,7 @@ public sealed class AppSettings
 
     /// <summary>用剪贴板粘贴代替 Unicode 键入，兼容部分不接收 Unicode 输入的应用。</summary>
     public bool UseClipboardPaste { get; set; }
+
+    /// <summary>识别上屏后是否模拟回车，直接发送内容。</summary>
+    public bool AutoSend { get; set; }
 }

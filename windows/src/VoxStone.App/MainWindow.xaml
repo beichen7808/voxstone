@@ -17,6 +17,89 @@
 
                 <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="True" Severity="Informational" />
 
+                <StackPanel Spacing="8">
+                    <TextBlock Text="使用统计" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <Grid ColumnSpacing="10" RowSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border
+                            Grid.Row="0"
+                            Grid.Column="0"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TotalCountText" Text="0" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="累计次数" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+                        <Border
+                            Grid.Row="0"
+                            Grid.Column="1"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TotalCharsText" Text="0" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="累计字数" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+                        <Border
+                            Grid.Row="0"
+                            Grid.Column="2"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TotalSavedText" Text="0 分钟" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="累计节省" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border
+                            Grid.Row="1"
+                            Grid.Column="0"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TodayCountText" Text="0" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="今日次数" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+                        <Border
+                            Grid.Row="1"
+                            Grid.Column="1"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TodayCharsText" Text="0" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="今日字数" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+                        <Border
+                            Grid.Row="1"
+                            Grid.Column="2"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="10"
+                            Padding="14">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TodaySavedText" Text="0 分钟" FontSize="22" FontWeight="SemiBold" />
+                                <TextBlock Text="今日节省" FontSize="12" Opacity="0.6" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
                 <StackPanel Spacing="6">
                     <TextBlock Text="全局快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="HotkeyText" FontFamily="Consolas" FontSize="16" />
@@ -58,6 +141,10 @@
                         x:Name="ClipboardToggle"
                         Header="用剪贴板粘贴上屏（部分应用兼容性更好）"
                         Toggled="ClipboardToggle_Toggled" />
+                    <ToggleSwitch
+                        x:Name="AutoSendToggle"
+                        Header="说完自动发送（模拟回车）"
+                        Toggled="AutoSendToggle_Toggled" />
                 </StackPanel>
 
                 <TextBlock
