@@ -22,6 +22,8 @@ jobs:
     defaults:
       run:
         working-directory: macos
+    env:
+      MACOS_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
 
     steps:
       - name: Checkout
@@ -40,12 +42,56 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-swift-
 
+      - name: Import Developer ID certificate
+        if: env.MACOS_SIGNING == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CERT_P12_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          if [ -z "$SIGN_IDENTITY" ]; then
+            echo "未在导入的证书中找到 Developer ID Application 身份" >&2
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+
       - name: Build macOS app
         run: swift build -c release
 
-      - name: Package app bundle
+      - name: Build and sign app bundle
+        run: ./build.sh
+
+      - name: Notarize and staple
+        if: env.MACOS_SIGNING == 'true'
+        env:
+          NOTARY_API_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
-          ./build.sh
+          APP_BUNDLE="$HOME/Applications/语砚 VoxStone.app"
+          echo "$NOTARY_API_KEY_BASE64" | base64 -D > "$RUNNER_TEMP/AuthKey.p8"
+          ditto -c -k --keepParent "$APP_BUNDLE" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --key "$RUNNER_TEMP/AuthKey.p8" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple "$APP_BUNDLE"
+          xcrun stapler validate "$APP_BUNDLE"
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/notarize.zip"
+
+      - name: Package artifact
+        run: |
           ditto -c -k --keepParent "$HOME/Applications/语砚 VoxStone.app" VoxStone-macos.zip
           ls -lh VoxStone-macos.zip
 

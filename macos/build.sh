@@ -22,7 +22,15 @@ cp icon/icon.png "$APP_BUNDLE/Contents/Resources/AppIcon.png"
 xattr -cr "$APP_BUNDLE"
 
 # 优先用固定的本地开发证书签名，保证重编译后授权不丢；没有则回退 ad-hoc
-if codesign --force --deep --sign "VoiceInput Local Signing" "$APP_BUNDLE" 2>/dev/null; then
+# CI 中传入 SIGN_IDENTITY（Developer ID Application: ...）时会启用强化运行时和权限声明
+ENTITLEMENTS="${ENTITLEMENTS:-Resources/VoxStone.entitlements}"
+
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    echo "使用 Developer ID 签名: $SIGN_IDENTITY"
+    codesign --force --deep --options runtime --timestamp \
+        --entitlements "$ENTITLEMENTS" \
+        --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+elif codesign --force --deep --sign "VoiceInput Local Signing" "$APP_BUNDLE" 2>/dev/null; then
     echo "已用固定证书签名"
 elif codesign --force --deep --sign "8A7DDEDC95B57AEDA77B3EE9CFA4D34BBEDC2FF0" "$APP_BUNDLE" 2>/dev/null; then
     echo "已用开发证书签名"
