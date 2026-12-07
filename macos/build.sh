@@ -1,0 +1,34 @@
+#!/bin/bash
+set -e
+cd "$(dirname "$0")"
+
+APP_NAME="VoiceInput"
+# 构建到不受 iCloud/文件同步影响的目录，避免签名被 FinderInfo 破坏
+APP_BUNDLE="$HOME/Applications/语砚 VoxStone.app"
+OLD_APP_BUNDLE="$HOME/Applications/VoiceInput.app"
+
+# 使用 SwiftPM 构建（WhisperKit 依赖）
+swift build -c release
+
+rm -rf "$APP_BUNDLE"
+rm -rf "$OLD_APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS"
+
+cp ".build/release/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
+mkdir -p "$APP_BUNDLE/Contents/Resources"
+cp icon/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp icon/icon.png "$APP_BUNDLE/Contents/Resources/AppIcon.png"
+xattr -cr "$APP_BUNDLE"
+
+# 优先用固定的本地开发证书签名，保证重编译后授权不丢；没有则回退 ad-hoc
+if codesign --force --deep --sign "VoiceInput Local Signing" "$APP_BUNDLE" 2>/dev/null; then
+    echo "已用固定证书签名"
+elif codesign --force --deep --sign "8A7DDEDC95B57AEDA77B3EE9CFA4D34BBEDC2FF0" "$APP_BUNDLE" 2>/dev/null; then
+    echo "已用开发证书签名"
+else
+    codesign --force --deep --sign - "$APP_BUNDLE"
+    echo "已用 ad-hoc 签名"
+fi
+
+echo "构建完成: $APP_BUNDLE"

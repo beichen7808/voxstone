@@ -1,5 +1,13 @@
-bin/
-obj/
+# macOS
+.DS_Store
+macos/.build/
+macos/build/
+macos/.swiftpm/
+macos/*.xcodeproj/xcuserdata/
+
+# .NET / Windows
+**/bin/
+**/obj/
 publish/
 .vs/
 *.user
