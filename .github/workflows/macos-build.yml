@@ -42,7 +42,7 @@ jobs:
           path: |
             macos/.build
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swift-${{ hashFiles('macos/Package.resolved') }}
+          key: ${{ runner.os }}-swift-universal-${{ hashFiles('macos/Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-swift-
 
@@ -70,7 +70,7 @@ jobs:
           echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
 
       - name: Build macOS app
-        run: swift build -c release
+        run: swift build -c release --arch arm64 --arch x86_64
 
       - name: Build and sign app bundle
         env:
@@ -80,6 +80,14 @@ jobs:
             export APP_VERSION="${RELEASE_TAG#v}"
           fi
           ./build.sh
+
+      - name: Verify architectures
+        run: |
+          BIN="$HOME/Applications/语砚 VoxStone.app/Contents/MacOS/VoiceInput"
+          lipo -info "$BIN"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "$ARCHS" | grep -q arm64
+          echo "$ARCHS" | grep -q x86_64
 
       - name: Notarize and staple
         if: env.MACOS_SIGNING == 'true'

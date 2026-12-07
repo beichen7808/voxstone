@@ -35,7 +35,7 @@ cd macos
 ./build.sh
 ```
 
-产物安装到 `~/Applications/语砚 VoxStone.app`。首次运行需要授予：
+产物安装到 `~/Applications/语砚 VoxStone.app`，为 arm64 + x86_64 通用二进制。首次运行需要授予：
 
 - 麦克风权限
 - 辅助功能权限（用于把文字输入到当前应用）
@@ -60,7 +60,7 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 
 ## CI 与下载
 
-- `macos-build`：编译、ad-hoc 签名、生成 DMG，上传为 `VoxStone-macos` artifact
+- `macos-build`：编译 Universal（arm64 + x86_64）、ad-hoc 签名、生成 DMG，上传为 `VoxStone-macos` artifact
 - `windows-build`：构建、运行单元测试、发布 win-x64，上传为 `VoxStone-win-x64` artifact
 
 在 Actions 对应运行页面底部下载产物。artifact 默认保留 90 天。

@@ -7,14 +7,15 @@ APP_NAME="VoiceInput"
 APP_BUNDLE="$HOME/Applications/语砚 VoxStone.app"
 OLD_APP_BUNDLE="$HOME/Applications/VoiceInput.app"
 
-# 使用 SwiftPM 构建（WhisperKit 依赖）
-swift build -c release
+# 使用 SwiftPM 构建（WhisperKit 依赖），同时产出 arm64 和 x86_64
+swift build -c release --arch arm64 --arch x86_64
+BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 
 rm -rf "$APP_BUNDLE"
 rm -rf "$OLD_APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 
-cp ".build/release/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$BIN_PATH/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp icon/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
@@ -47,3 +48,4 @@ else
 fi
 
 echo "构建完成: $APP_BUNDLE"
+lipo -info "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
