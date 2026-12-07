@@ -42,3 +42,16 @@ jobs:
 
       - name: Build macOS app
         run: swift build -c release
+
+      - name: Package app bundle
+        run: |
+          ./build.sh
+          ditto -c -k --keepParent "$HOME/Applications/语砚 VoxStone.app" VoxStone-macos.zip
+          ls -lh VoxStone-macos.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxStone-macos
+          path: macos/VoxStone-macos.zip
+          if-no-files-found: error

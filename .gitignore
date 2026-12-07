@@ -4,6 +4,7 @@ macos/.build/
 macos/build/
 macos/.swiftpm/
 macos/*.xcodeproj/xcuserdata/
+macos/VoxStone-macos.zip
 
 # .NET / Windows
 **/bin/
