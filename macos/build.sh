@@ -19,6 +19,13 @@ cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp icon/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp icon/icon.png "$APP_BUNDLE/Contents/Resources/AppIcon.png"
+
+# 发布时由 CI 注入 tag 版本号（如 v1.4.1 -> 1.4.1）
+if [ -n "${APP_VERSION:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_BUNDLE/Contents/Info.plist"
+    echo "版本号: $APP_VERSION"
+fi
+
 xattr -cr "$APP_BUNDLE"
 
 # 优先用固定的本地开发证书签名，保证重编译后授权不丢；没有则回退 ad-hoc

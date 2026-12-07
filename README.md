@@ -65,6 +65,17 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 
 在 Actions 对应运行页面底部下载产物。artifact 默认保留 90 天。
 
+## 发布版本
+
+推送 `v*` 格式的 tag 会自动构建并创建 GitHub Release：
+
+```bash
+git tag v1.4.1
+git push origin v1.4.1
+```
+
+工作流会把 tag 版本写入 App 的 `CFBundleShortVersionString`，并把 `VoxStone-macos.dmg` 附加到 Release。
+
 ## 签名与分发
 
 当前 macOS 产物为 **ad-hoc 签名、未公证**，首次打开会被 Gatekeeper 拦截：
