@@ -1,0 +1,258 @@
+using System.Security.Cryptography;
+using System.Text;
+using Whisper.net;
+using VoxStone.Core.Models;
+
+namespace VoxStone.Core.Services;
+
+/// <summary>
+/// 本地 Whisper 模型管理：下载、SHA256 校验、加载与转写。
+/// 模型默认放在 %LOCALAPPDATA%\VoxStone\models。
+/// </summary>
+public sealed class WhisperService : IDisposable
+{
+    private static readonly HttpClient Http = new()
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private WhisperFactory? _factory;
+    private WhisperProcessor? _processor;
+    private string? _loadedPath;
+
+    public WhisperService(string? modelDirectory = null)
+    {
+        ModelDirectory = modelDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "VoxStone",
+            "models");
+    }
+
+    public string ModelDirectory { get; }
+
+    public bool IsLoaded => _processor is not null;
+
+    public bool IsModelLoadedFor(string fileName) =>
+        _processor is not null &&
+        string.Equals(_loadedPath, GetModelPath(fileName), StringComparison.OrdinalIgnoreCase);
+
+    public string? LoadedModelPath => _loadedPath;
+
+    public string? LastError { get; private set; }
+
+    public string GetModelPath(string fileName) => Path.Combine(ModelDirectory, fileName);
+
+    public bool IsModelAvailable(string fileName)
+    {
+        var path = GetModelPath(fileName);
+        return File.Exists(path) && new FileInfo(path).Length > 1024 * 1024;
+    }
+
+    public async Task DownloadModelAsync(
+        WhisperModelInfo model,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(ModelDirectory);
+
+        var target = GetModelPath(model.FileName);
+        if (IsModelAvailable(model.FileName))
+        {
+            progress?.Report(1);
+            return;
+        }
+
+        var temp = target + ".download";
+        using var response = await Http
+            .GetAsync(model.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        var total = response.Content.Headers.ContentLength ?? model.ApproxBytes;
+        long received = 0;
+
+        await using (var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+        await using (var destination = new FileStream(
+            temp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        {
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                received += read;
+                if (total > 0)
+                {
+                    progress?.Report(Math.Clamp((double)received / total, 0, 1));
+                }
+            }
+        }
+
+        if (received < 1024 * 1024)
+        {
+            File.Delete(temp);
+            throw new IOException("模型下载不完整，请重试。");
+        }
+
+        File.Move(temp, target, overwrite: true);
+        await WriteHashAsync(target, cancellationToken).ConfigureAwait(false);
+        progress?.Report(1);
+    }
+
+    public async Task LoadAsync(
+        string fileName,
+        string language = "zh",
+        int threads = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var path = GetModelPath(fileName);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException("模型文件不存在，请先在设置中下载模型。", path);
+        }
+
+        await VerifyHashIfPresentAsync(path, cancellationToken).ConfigureAwait(false);
+
+        if (threads <= 0)
+        {
+            threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
+        }
+
+        var languageToUse = string.IsNullOrWhiteSpace(language) ? "zh" : language;
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() =>
+            {
+                _processor?.Dispose();
+                _processor = null;
+                _factory?.Dispose();
+                _factory = null;
+
+                var factory = WhisperFactory.FromPath(path);
+                try
+                {
+                    var processor = factory.CreateBuilder()
+                        .WithLanguage(languageToUse)
+                        .WithThreads(threads)
+                        .Build();
+
+                    _factory = factory;
+                    _processor = processor;
+                    _loadedPath = path;
+                    LastError = null;
+                }
+                catch
+                {
+                    factory.Dispose();
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<string> TranscribeAsync(byte[] wav, CancellationToken cancellationToken = default)
+    {
+        if (wav.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var processor = _processor ?? throw new InvalidOperationException("Whisper 模型尚未加载。");
+
+            return await Task.Run(async () =>
+            {
+                var builder = new StringBuilder();
+                await using var stream = new MemoryStream(wav, writable: false);
+
+                await foreach (var segment in processor
+                    .ProcessAsync(stream, cancellationToken)
+                    .ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    builder.Append(segment.Text);
+                }
+
+                return builder.ToString();
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Unload()
+    {
+        // 如果正在加载/转写，跳过本次卸载；下一次 LoadAsync 会在门内安全释放旧模型。
+        if (!_gate.Wait(0))
+        {
+            return;
+        }
+
+        try
+        {
+            _processor?.Dispose();
+            _processor = null;
+            _factory?.Dispose();
+            _factory = null;
+            _loadedPath = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        _processor?.Dispose();
+        _processor = null;
+        _factory?.Dispose();
+        _factory = null;
+        _loadedPath = null;
+    }
+
+    private static async Task WriteHashAsync(string path, CancellationToken cancellationToken)
+    {
+        var hash = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(path + ".sha256", hash, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyHashIfPresentAsync(string path, CancellationToken cancellationToken)
+    {
+        var hashPath = path + ".sha256";
+        if (!File.Exists(hashPath))
+        {
+            return;
+        }
+
+        var expected = (await File.ReadAllTextAsync(hashPath, cancellationToken).ConfigureAwait(false)).Trim();
+        var actual = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("模型文件校验失败，请删除后重新下载。");
+        }
+    }
+
+    private static async Task<string> ComputeHashAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}

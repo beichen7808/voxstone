@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="VoxStone.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="语砚 VoxStone">
+    <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <ScrollViewer Padding="28">
+            <StackPanel Spacing="18" MaxWidth="640" HorizontalAlignment="Left">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="语砚 VoxStone" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock Text="Windows 预览版 · 本地 Whisper 语音输入" Opacity="0.65" />
+                </StackPanel>
+
+                <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="True" Severity="Informational" />
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="全局快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="HotkeyText" FontFamily="Consolas" FontSize="16" />
+                    <TextBlock
+                        Text="默认 Ctrl+Alt+K：按一次开始录音，再按一次结束并把识别结果输入到当前窗口。"
+                        Opacity="0.65"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="识别模型（本地 Whisper）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ComboBox
+                        x:Name="ModelCombo"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="ModelCombo_SelectionChanged" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="DownloadButton" Content="下载模型" Click="DownloadButton_Click" />
+                        <ProgressBar
+                            x:Name="DownloadProgress"
+                            Width="260"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                    <TextBlock x:Name="ModelStatusText" Opacity="0.65" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="麦克风" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ComboBox
+                        x:Name="DeviceCombo"
+                        HorizontalAlignment="Stretch"
+                        SelectionChanged="DeviceCombo_SelectionChanged" />
+                </StackPanel>
+
+                <StackPanel Spacing="2">
+                    <ToggleSwitch x:Name="StartupToggle" Header="开机自动启动" Toggled="StartupToggle_Toggled" />
+                    <ToggleSwitch x:Name="OverlayToggle" Header="显示录音悬浮条" Toggled="OverlayToggle_Toggled" />
+                    <ToggleSwitch
+                        x:Name="ClipboardToggle"
+                        Header="用剪贴板粘贴上屏（部分应用兼容性更好）"
+                        Toggled="ClipboardToggle_Toggled" />
+                </StackPanel>
+
+                <TextBlock
+                    Text="提示：首次使用需要下载模型；模型保存在 %LOCALAPPDATA%\VoxStone\models，识别全部在本地完成。"
+                    Opacity="0.55"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

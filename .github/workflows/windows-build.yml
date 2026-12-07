@@ -1,0 +1,42 @@
+name: windows-build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore Core
+        run: dotnet restore src/VoxStone.Core/VoxStone.Core.csproj
+
+      - name: Build Core
+        run: dotnet build src/VoxStone.Core/VoxStone.Core.csproj -c Release --no-restore
+
+      - name: Test Core
+        run: dotnet test tests/VoxStone.Core.Tests/VoxStone.Core.Tests.csproj -c Release
+
+      - name: Publish App (win-x64)
+        run: dotnet publish src/VoxStone.App/VoxStone.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o publish
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxStone-win-x64
+          path: publish
+          if-no-files-found: error

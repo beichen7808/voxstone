@@ -1,0 +1,200 @@
+using NAudio.Wave;
+
+namespace VoxStone.Core.Services;
+
+public sealed record AudioDeviceInfo(int Number, string Name);
+
+/// <summary>
+/// 16 kHz / 单声道 / 16-bit 录音。NAudio 的 WaveInEvent 直接在 Windows 上采集，
+/// 停止后返回 Whisper 可直接消费的 WAV 字节。
+/// </summary>
+public sealed class AudioCaptureService : IDisposable
+{
+    private readonly object _sync = new();
+    private WaveInEvent? _waveIn;
+    private MemoryStream? _pcm;
+    private TaskCompletionSource<bool>? _stopped;
+    private long _lastLevelTick;
+    private bool _capturing;
+
+    public event EventHandler<float>? LevelChanged;
+
+    public IReadOnlyList<AudioDeviceInfo> GetDevices()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Array.Empty<AudioDeviceInfo>();
+        }
+
+        var devices = new List<AudioDeviceInfo>();
+        var count = WaveInEvent.DeviceCount;
+        for (var i = 0; i < count; i++)
+        {
+            try
+            {
+                devices.Add(new AudioDeviceInfo(i, WaveInEvent.GetCapabilities(i).ProductName));
+            }
+            catch
+            {
+                // 某些虚拟设备在枚举时会抛异常，直接跳过。
+            }
+        }
+
+        return devices;
+    }
+
+    public void Start(int deviceNumber)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("录音仅在 Windows 上可用。");
+        }
+
+        lock (_sync)
+        {
+            if (_capturing)
+            {
+                return;
+            }
+
+            _pcm = new MemoryStream();
+            _stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var waveIn = new WaveInEvent
+            {
+                DeviceNumber = deviceNumber,
+                WaveFormat = new WaveFormat(16000, 16, 1),
+                BufferMilliseconds = 50,
+                NumberOfBuffers = 3,
+            };
+
+            waveIn.DataAvailable += OnDataAvailable;
+            waveIn.RecordingStopped += OnRecordingStopped;
+            _waveIn = waveIn;
+            _capturing = true;
+
+            try
+            {
+                waveIn.StartRecording();
+            }
+            catch
+            {
+                _capturing = false;
+                _waveIn = null;
+                waveIn.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private void OnDataAvailable(object? sender, WaveInEventArgs e)
+    {
+        if (e.BytesRecorded <= 0)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _pcm?.Write(e.Buffer, 0, e.BytesRecorded);
+        }
+
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastLevelTick) < 60)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _lastLevelTick, now);
+
+        var peak = 0f;
+        for (var i = 0; i + 1 < e.BytesRecorded; i += 2)
+        {
+            var sample = (short)(e.Buffer[i] | (e.Buffer[i + 1] << 8));
+            var value = Math.Abs(sample / 32768f);
+            if (value > peak)
+            {
+                peak = value;
+            }
+        }
+
+        LevelChanged?.Invoke(this, Math.Min(1f, peak * 3f));
+    }
+
+    private void OnRecordingStopped(object? sender, StoppedEventArgs e)
+    {
+        _stopped?.TrySetResult(true);
+    }
+
+    public async Task<byte[]> StopAsync()
+    {
+        WaveInEvent? waveIn;
+        TaskCompletionSource<bool>? stopped;
+
+        lock (_sync)
+        {
+            if (!_capturing)
+            {
+                return Array.Empty<byte>();
+            }
+
+            _capturing = false;
+            waveIn = _waveIn;
+            _waveIn = null;
+            stopped = _stopped;
+            _stopped = null;
+        }
+
+        if (waveIn is null)
+        {
+            return Array.Empty<byte>();
+        }
+
+        try
+        {
+            waveIn.StopRecording();
+        }
+        catch
+        {
+            // 设备被拔出等场景：忽略停止异常，尽量返回已录到的数据。
+        }
+
+        if (stopped is not null)
+        {
+            try
+            {
+                await stopped.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // 设备没有回调 RecordingStopped 时不再等待。
+            }
+        }
+
+        byte[] pcm;
+        lock (_sync)
+        {
+            pcm = _pcm?.ToArray() ?? Array.Empty<byte>();
+            _pcm?.Dispose();
+            _pcm = null;
+        }
+
+        waveIn.DataAvailable -= OnDataAvailable;
+        waveIn.RecordingStopped -= OnRecordingStopped;
+        waveIn.Dispose();
+
+        return pcm.Length == 0 ? Array.Empty<byte>() : WavWriter.FromPcm16(pcm);
+    }
+
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            _capturing = false;
+            _pcm?.Dispose();
+            _pcm = null;
+            _waveIn?.Dispose();
+            _waveIn = null;
+        }
+    }
+}

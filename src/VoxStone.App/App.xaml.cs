@@ -1,0 +1,217 @@
+using H.NotifyIcon;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using VoxStone.App.Services;
+using VoxStone.Core.Models;
+using VoxStone.Core.Native;
+using VoxStone.Core.Services;
+
+namespace VoxStone.App;
+
+public partial class App : Application
+{
+    private TaskbarIcon? _trayIcon;
+    private HotkeyService? _hotkey;
+    private MainWindow? _mainWindow;
+    private OverlayWindow? _overlay;
+    private DispatcherQueue _dispatcherQueue = null!;
+    private DateTime _messageUntilUtc;
+
+    public static App Instance => (App)Current;
+
+    public SettingsStore SettingsStore { get; private set; } = null!;
+
+    public AppSettings Settings { get; private set; } = null!;
+
+    public AudioCaptureService Audio { get; private set; } = null!;
+
+    public WhisperService Whisper { get; private set; } = null!;
+
+    public TextInjector Injector { get; private set; } = null!;
+
+    public RecordingController Controller { get; private set; } = null!;
+
+    public bool IsQuitting { get; private set; }
+
+    public string? HotkeyError { get; private set; }
+
+    public App()
+    {
+        InitializeComponent();
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+
+        SettingsStore = new SettingsStore();
+        Settings = SettingsStore.Load();
+
+        Audio = new AudioCaptureService();
+        Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
+        Injector = new TextInjector();
+        Controller = new RecordingController(Audio, Whisper, Injector, Settings);
+
+        Controller.StateChanged += state => _dispatcherQueue.TryEnqueue(() => ApplyState(state));
+        Controller.LevelChanged += level => _dispatcherQueue.TryEnqueue(() => _overlay?.SetLevel(level));
+        Controller.Message += message => _dispatcherQueue.TryEnqueue(() => ShowMessage(message));
+
+        _overlay = new OverlayWindow();
+        CreateTrayIcon();
+        RegisterHotkey();
+        PreloadModel();
+
+        var silent = args.Arguments?.Contains("--silent", StringComparison.OrdinalIgnoreCase) == true;
+        if (!silent || !Whisper.IsModelAvailable(Settings.ModelName))
+        {
+            ShowSettings();
+        }
+    }
+
+    public void ShowSettings()
+    {
+        if (_mainWindow is null)
+        {
+            _mainWindow = new MainWindow();
+        }
+
+        _mainWindow.AppWindow.Show(true);
+        _mainWindow.Activate();
+    }
+
+    private void CreateTrayIcon()
+    {
+        var menu = new MenuFlyout();
+
+        var settingsItem = new MenuFlyoutItem { Text = "设置…" };
+        settingsItem.Click += (_, _) => ShowSettings();
+
+        var recordItem = new MenuFlyoutItem { Text = "开始 / 停止录音" };
+        recordItem.Click += (_, _) => _ = Controller.ToggleAsync();
+
+        var quitItem = new MenuFlyoutItem { Text = "退出" };
+        quitItem.Click += (_, _) => Quit();
+
+        menu.Items.Add(settingsItem);
+        menu.Items.Add(recordItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(quitItem);
+
+        _trayIcon = new TaskbarIcon
+        {
+            ToolTipText = "语砚 VoxStone",
+            IconSource = new BitmapImage(new Uri("ms-appx:///Assets/tray.ico")),
+            ContextFlyout = menu,
+            NoLeftClickDelay = true,
+            LeftClickCommand = new RelayCommand(ShowSettings),
+        };
+
+        _trayIcon.ForceCreate();
+    }
+
+    private void RegisterHotkey()
+    {
+        if (!HotkeyGesture.TryParse(Settings.Hotkey, out var gesture))
+        {
+            gesture = new HotkeyGesture(Win32.MOD_CONTROL | Win32.MOD_ALT, 0x4B);
+            Settings.Hotkey = gesture.ToString();
+            SettingsStore.Save(Settings);
+        }
+
+        _hotkey = new HotkeyService();
+        _hotkey.HotkeyPressed += (_, _) => _dispatcherQueue.TryEnqueue(() => _ = Controller.ToggleAsync());
+
+        if (!_hotkey.Start(gesture))
+        {
+            HotkeyError = $"全局快捷键 {gesture} 注册失败（可能被其他程序占用，错误码 {_hotkey.LastError}）。";
+        }
+    }
+
+    private void PreloadModel()
+    {
+        if (!Whisper.IsModelAvailable(Settings.ModelName))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Whisper.LoadAsync(Settings.ModelName, Settings.Language).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 加载失败会在设置窗口显示状态，这里不打断启动。
+            }
+        });
+    }
+
+    private void ApplyState(RecordingState state)
+    {
+        switch (state)
+        {
+            case RecordingState.Recording:
+                if (Settings.ShowOverlay)
+                {
+                    _overlay?.ShowRecording();
+                }
+
+                break;
+            case RecordingState.Transcribing:
+                if (Settings.ShowOverlay)
+                {
+                    _overlay?.ShowTranscribing();
+                }
+
+                break;
+            default:
+                if (DateTime.UtcNow >= _messageUntilUtc)
+                {
+                    _overlay?.HideOverlay();
+                }
+
+                break;
+        }
+    }
+
+    private void ShowMessage(string message)
+    {
+        if (!Settings.ShowOverlay)
+        {
+            return;
+        }
+
+        _messageUntilUtc = DateTime.UtcNow.AddSeconds(1.8);
+        _overlay?.ShowMessage(message);
+    }
+
+    private void Quit()
+    {
+        IsQuitting = true;
+
+        try
+        {
+            _hotkey?.Dispose();
+        }
+        catch
+        {
+            // 退出流程尽量不抛异常。
+        }
+
+        try
+        {
+            _trayIcon?.Dispose();
+        }
+        catch
+        {
+            // 同上。
+        }
+
+        _overlay?.Close();
+        _mainWindow?.Close();
+        Exit();
+    }
+}
