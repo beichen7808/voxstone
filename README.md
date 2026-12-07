@@ -76,6 +76,7 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 最近一次 `main` 分支 CI 的结果：
 
 - macOS：产出 arm64 + x86_64 通用二进制，`lipo -archs` 校验两个架构都存在；DMG 可正常挂载，`codesign --verify` 通过（ad-hoc 签名）
+- macOS：每次构建后自动执行 `verify.sh --check-only`；打 tag 或手动触发时，额外在 `macos-15-intel` 上验证 Intel 架构
 - Windows：Core 构建和单元测试通过，win-x64 自包含发布成功
 
 实机验收使用仓库内的验证脚本：
