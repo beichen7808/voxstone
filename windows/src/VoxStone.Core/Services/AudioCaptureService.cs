@@ -72,13 +72,16 @@ public sealed class AudioCaptureService : IDisposable
             waveIn.RecordingStopped += OnRecordingStopped;
             _waveIn = waveIn;
             _capturing = true;
+            AppLog.Info($"开始采集音频：设备={deviceNumber}，16kHz/16bit/单声道");
 
             try
             {
                 waveIn.StartRecording();
+                AppLog.Info("音频采集已启动");
             }
-            catch
+            catch (Exception ex)
             {
+                AppLog.Error($"启动音频采集失败：设备={deviceNumber}", ex);
                 _capturing = false;
                 _waveIn = null;
                 waveIn.Dispose();
@@ -123,6 +126,11 @@ public sealed class AudioCaptureService : IDisposable
 
     private void OnRecordingStopped(object? sender, StoppedEventArgs e)
     {
+        if (e.Exception is not null)
+        {
+            AppLog.Error("音频采集停止异常", e.Exception);
+        }
+
         _stopped?.TrySetResult(true);
     }
 
@@ -182,6 +190,8 @@ public sealed class AudioCaptureService : IDisposable
         waveIn.DataAvailable -= OnDataAvailable;
         waveIn.RecordingStopped -= OnRecordingStopped;
         waveIn.Dispose();
+
+        AppLog.Info($"音频采集结束：PCM {pcm.Length} 字节");
 
         return pcm.Length == 0 ? Array.Empty<byte>() : WavWriter.FromPcm16(pcm);
     }

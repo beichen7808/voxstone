@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using H.NotifyIcon;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -40,6 +41,16 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+
+        AppLog.Info($"App 启动：版本 {typeof(App).Assembly.GetName().Version}，OS {Environment.OSVersion.VersionString}，架构 {RuntimeInformation.ProcessArchitecture}");
+        UnhandledException += (_, e) => AppLog.Error("WinUI 未处理异常", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            AppLog.Error("AppDomain 未处理异常", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            AppLog.Error("未观察的任务异常", e.Exception);
+            e.SetObserved();
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -48,9 +59,11 @@ public partial class App : Application
 
         SettingsStore = new SettingsStore();
         Settings = SettingsStore.Load();
+        AppLog.Info($"设置：模型={Settings.ModelName}，语言={Settings.Language}，热键={Settings.Hotkey}，输入设备={Settings.InputDeviceNumber}，剪贴板粘贴={Settings.UseClipboardPaste}，悬浮条={Settings.ShowOverlay}");
 
         Audio = new AudioCaptureService();
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
+        AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
         Injector = new TextInjector();
         Controller = new RecordingController(Audio, Whisper, Injector, Settings);
 
@@ -108,7 +121,15 @@ public partial class App : Application
             LeftClickCommand = new RelayCommand(ShowSettings),
         };
 
-        _trayIcon.ForceCreate();
+        try
+        {
+            _trayIcon.ForceCreate();
+            AppLog.Info("托盘图标已创建");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("创建托盘图标失败", ex);
+        }
     }
 
     private void RegisterHotkey()
@@ -122,10 +143,16 @@ public partial class App : Application
 
         _hotkey = new HotkeyService();
         _hotkey.HotkeyPressed += (_, _) => _dispatcherQueue.TryEnqueue(() => _ = Controller.ToggleAsync());
+        AppLog.Info($"注册全局快捷键：{gesture}");
 
         if (!_hotkey.Start(gesture))
         {
             HotkeyError = $"全局快捷键 {gesture} 注册失败（可能被其他程序占用，错误码 {_hotkey.LastError}）。";
+            AppLog.Error(HotkeyError);
+        }
+        else
+        {
+            AppLog.Info("全局快捷键注册成功");
         }
     }
 
@@ -133,6 +160,7 @@ public partial class App : Application
     {
         if (!Whisper.IsModelAvailable(Settings.ModelName))
         {
+            AppLog.Warn($"模型尚未下载：{Settings.ModelName}");
             return;
         }
 
@@ -141,10 +169,12 @@ public partial class App : Application
             try
             {
                 await Whisper.LoadAsync(Settings.ModelName, Settings.Language).ConfigureAwait(false);
+                AppLog.Info($"模型预加载完成：{Settings.ModelName}");
             }
-            catch
+            catch (Exception ex)
             {
                 // 加载失败会在设置窗口显示状态，这里不打断启动。
+                AppLog.Error($"模型预加载失败：{Settings.ModelName}", ex);
             }
         });
     }
@@ -190,6 +220,7 @@ public partial class App : Application
 
     private void Quit()
     {
+        AppLog.Info("用户退出 App");
         IsQuitting = true;
 
         try

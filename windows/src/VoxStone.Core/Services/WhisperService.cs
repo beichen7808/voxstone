@@ -59,9 +59,12 @@ public sealed class WhisperService : IDisposable
         var target = GetModelPath(model.FileName);
         if (IsModelAvailable(model.FileName))
         {
+            AppLog.Info($"模型已存在，跳过下载：{target}");
             progress?.Report(1);
             return;
         }
+
+        AppLog.Info($"开始下载模型：{model.FileName} <- {model.DownloadUrl}");
 
         var temp = target + ".download";
         using var response = await Http
@@ -97,6 +100,7 @@ public sealed class WhisperService : IDisposable
 
         File.Move(temp, target, overwrite: true);
         await WriteHashAsync(target, cancellationToken).ConfigureAwait(false);
+        AppLog.Info($"模型下载完成：{target}，{received} 字节");
         progress?.Report(1);
     }
 
@@ -120,6 +124,7 @@ public sealed class WhisperService : IDisposable
         }
 
         var languageToUse = string.IsNullOrWhiteSpace(language) ? "zh" : language;
+        AppLog.Info($"加载 Whisper 模型：{path}，语言={languageToUse}，线程={threads}");
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -154,6 +159,7 @@ public sealed class WhisperService : IDisposable
         catch (Exception ex)
         {
             LastError = ex.Message;
+            AppLog.Error($"加载 Whisper 模型失败：{path}", ex);
             throw;
         }
         finally
@@ -245,6 +251,7 @@ public sealed class WhisperService : IDisposable
         var actual = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
         {
+            AppLog.Error($"模型 SHA256 校验失败：{path}，期望 {expected}，实际 {actual}");
             throw new InvalidDataException("模型文件校验失败，请删除后重新下载。");
         }
     }

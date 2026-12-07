@@ -35,10 +35,13 @@ public sealed class SettingsStore
 
             if (!File.Exists(FilePath))
             {
+                AppLog.Info($"设置文件不存在，写入默认值：{FilePath}");
                 var defaults = new AppSettings();
                 SaveCore(defaults);
                 return defaults;
             }
+
+            AppLog.Info($"读取设置：{FilePath}");
 
             try
             {
@@ -49,6 +52,7 @@ public sealed class SettingsStore
             {
                 var backup = FilePath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
                 File.Move(FilePath, backup, overwrite: true);
+                AppLog.Error($"设置文件损坏，已备份到 {backup}，并恢复默认值");
 
                 var defaults = new AppSettings();
                 SaveCore(defaults);
@@ -62,7 +66,15 @@ public sealed class SettingsStore
         ArgumentNullException.ThrowIfNull(settings);
         lock (_sync)
         {
-            SaveCore(settings);
+            try
+            {
+                SaveCore(settings);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error($"保存设置失败：{FilePath}", ex);
+                throw;
+            }
         }
     }
 

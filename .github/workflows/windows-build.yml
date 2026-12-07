@@ -40,6 +40,11 @@ jobs:
       - name: Publish App (win-x64)
         run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
+      - name: Add diagnostics scripts
+        run: |
+          Copy-Item diagnose.ps1 "$env:GITHUB_WORKSPACE\publish\"
+          Copy-Item diagnose.cmd "$env:GITHUB_WORKSPACE\publish\"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

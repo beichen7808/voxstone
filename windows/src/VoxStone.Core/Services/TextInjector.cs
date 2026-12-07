@@ -25,13 +25,17 @@ public sealed class TextInjector
 
         if (targetWindow != IntPtr.Zero && Win32.GetForegroundWindow() != targetWindow)
         {
-            Win32.SetForegroundWindow(targetWindow);
+            var restored = Win32.SetForegroundWindow(targetWindow);
+            AppLog.Info($"恢复目标窗口：0x{targetWindow.ToInt64():X}，结果={restored}");
             await Task.Delay(80, cancellationToken).ConfigureAwait(false);
         }
 
-        return useClipboard
+        var injected = useClipboard
             ? await PasteFromClipboardAsync(text, cancellationToken).ConfigureAwait(false)
             : SendUnicode(text);
+
+        AppLog.Info($"文本上屏：{text.Length} 字符，方式={(useClipboard ? "clipboard" : "sendinput")}，结果={injected}");
+        return injected;
     }
 
     private static bool SendUnicode(string text)
@@ -53,6 +57,7 @@ public sealed class TextInjector
             var sent = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
             if (sent != inputs.Length)
             {
+                AppLog.Error($"SendInput 部分失败：{sent}/{inputs.Length}，错误码 {Marshal.GetLastWin32Error()}");
                 return false;
             }
         }
@@ -93,6 +98,7 @@ public sealed class TextInjector
         var previous = Win32.TryGetClipboardText();
         if (!Win32.SetClipboardText(text))
         {
+            AppLog.Error("写入剪贴板失败");
             return false;
         }
 
@@ -105,7 +111,11 @@ public sealed class TextInjector
                 CreateVirtualKeyInput(0x56, keyUp: true),
                 CreateVirtualKeyInput(0x11, keyUp: true),
             };
-            Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
+            var sent = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
+            if (sent != inputs.Length)
+            {
+                AppLog.Error($"发送粘贴快捷键失败：{sent}/{inputs.Length}，错误码 {Marshal.GetLastWin32Error()}");
+            }
 
             // 给目标应用一点时间完成粘贴，再恢复原剪贴板内容。
             await Task.Delay(200, cancellationToken).ConfigureAwait(false);
