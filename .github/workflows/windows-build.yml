@@ -22,6 +22,9 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Restore Core
         run: dotnet restore src/VoxStone.Core/VoxStone.Core.csproj
 
@@ -32,7 +35,7 @@ jobs:
         run: dotnet test tests/VoxStone.Core.Tests/VoxStone.Core.Tests.csproj -c Release
 
       - name: Publish App (win-x64)
-        run: dotnet publish src/VoxStone.App/VoxStone.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o publish
+        run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
