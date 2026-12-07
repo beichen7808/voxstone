@@ -73,11 +73,13 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 
 ## 构建验证
 
-最近一次 `main` 分支 CI 的结果：
+最近一次 CI（手动触发，包含 Intel 验证）的结果：
 
-- macOS：产出 arm64 + x86_64 通用二进制，`lipo -archs` 校验两个架构都存在；DMG 可正常挂载，`codesign --verify` 通过（ad-hoc 签名）
-- macOS：每次构建后自动执行 `verify.sh --check-only`；打 tag 或手动触发时，额外在 `macos-15-intel` 上验证 Intel 架构
+- macOS arm64 runner：Universal 产物（arm64 + x86_64）构建通过，`lipo -archs` 校验通过；DMG 挂载、`codesign --verify`、版本检查均通过
+- macOS Intel runner（`macos-15-intel`）：对同一 DMG 执行 `verify.sh --check-only`，架构与签名检查通过
 - Windows：Core 构建和单元测试通过，win-x64 自包含发布成功
+
+CI 每次构建后都会自动执行 `verify.sh --check-only`；Intel job 仅在打 tag 或手动触发时运行。
 
 实机验收使用仓库内的验证脚本：
 
@@ -89,7 +91,7 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 ./macos/verify.sh ~/Downloads/VoxStone-macos.dmg
 ```
 
-脚本已在本机 arm64 上检查通过；Intel 实机的运行时行为仍待验证。
+脚本已在本机 arm64 上检查通过；Intel CI 只覆盖架构和签名，麦克风、辅助功能、快捷键上屏仍需在 Intel 实机手动验证。
 
 ## 发布版本
 
