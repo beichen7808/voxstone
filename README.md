@@ -77,7 +77,18 @@ msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish `
 
 - macOS：产出 arm64 + x86_64 通用二进制，`lipo -archs` 校验两个架构都存在；DMG 可正常挂载，`codesign --verify` 通过（ad-hoc 签名）
 - Windows：Core 构建和单元测试通过，win-x64 自包含发布成功
-- macOS 产物尚未在 Intel 实机验证运行时行为
+
+实机验收使用仓库内的验证脚本：
+
+```bash
+# 只检查架构、签名、版本和 Gatekeeper 预期
+./macos/verify.sh --check-only ~/Downloads/VoxStone-macos.dmg
+
+# 安装到 ~/Applications、启动，并按清单手动验证
+./macos/verify.sh ~/Downloads/VoxStone-macos.dmg
+```
+
+脚本已在本机 arm64 上检查通过；Intel 实机的运行时行为仍待验证。
 
 ## 发布版本
 
