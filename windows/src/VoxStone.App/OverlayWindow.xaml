@@ -11,25 +11,37 @@
             BorderThickness="1"
             CornerRadius="34"
             Padding="22,14">
-            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <Ellipse
-                    x:Name="Dot"
-                    Width="10"
-                    Height="10"
-                    Fill="#E5484D"
-                    VerticalAlignment="Center" />
-                <TextBlock
-                    x:Name="StatusText"
-                    Text="正在聆听…"
-                    FontSize="15"
-                    VerticalAlignment="Center" />
-                <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                    <Rectangle x:Name="Bar1" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                    <Rectangle x:Name="Bar2" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                    <Rectangle x:Name="Bar3" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                    <Rectangle x:Name="Bar4" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                    <Rectangle x:Name="Bar5" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+            <StackPanel Orientation="Vertical" Spacing="8" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Ellipse
+                        x:Name="Dot"
+                        Width="10"
+                        Height="10"
+                        Fill="#E5484D"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="StatusText"
+                        Text="正在聆听…"
+                        FontSize="15"
+                        VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <Rectangle x:Name="Bar1" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+                        <Rectangle x:Name="Bar2" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+                        <Rectangle x:Name="Bar3" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+                        <Rectangle x:Name="Bar4" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+                        <Rectangle x:Name="Bar5" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
+                    </StackPanel>
                 </StackPanel>
+                <TextBlock
+                    x:Name="PartialText"
+                    Visibility="Collapsed"
+                    MaxWidth="500"
+                    FontSize="14"
+                    LineHeight="20"
+                    Foreground="#F2FFFFFF"
+                    TextWrapping="Wrap"
+                    MaxLines="2"
+                    TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Border>
     </Grid>

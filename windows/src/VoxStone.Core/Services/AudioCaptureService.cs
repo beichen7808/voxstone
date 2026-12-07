@@ -134,6 +134,34 @@ public sealed class AudioCaptureService : IDisposable
         _stopped?.TrySetResult(true);
     }
 
+    /// <summary>获取最近 seconds 秒的 PCM 数据副本，用于录音中的实时预览。</summary>
+    public byte[] GetRecentPcm(int seconds)
+    {
+        if (seconds <= 0)
+        {
+            return Array.Empty<byte>();
+        }
+
+        lock (_sync)
+        {
+            if (_pcm is null || _pcm.Length == 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            var data = _pcm.ToArray();
+            var max = seconds * 16000 * 2;
+            if (data.Length <= max)
+            {
+                return data;
+            }
+
+            var slice = new byte[max];
+            Buffer.BlockCopy(data, data.Length - max, slice, 0, max);
+            return slice;
+        }
+    }
+
     public async Task<byte[]> StopAsync()
     {
         WaveInEvent? waveIn;

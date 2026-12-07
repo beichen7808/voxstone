@@ -168,6 +168,16 @@ public sealed class WhisperService : IDisposable
         }
     }
 
+    public Task<string> TranscribePcmAsync(byte[] pcm, CancellationToken cancellationToken = default)
+    {
+        if (pcm.Length == 0)
+        {
+            return Task.FromResult(string.Empty);
+        }
+
+        return TranscribeAsync(WavWriter.FromPcm16(pcm), cancellationToken);
+    }
+
     public async Task<string> TranscribeAsync(byte[] wav, CancellationToken cancellationToken = default)
     {
         if (wav.Length == 0)

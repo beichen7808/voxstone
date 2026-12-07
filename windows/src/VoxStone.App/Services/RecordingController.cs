@@ -21,6 +21,8 @@ public sealed class RecordingController
     private readonly AppSettings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IntPtr _targetWindow;
+    private CancellationTokenSource? _previewCts;
+    private Task? _previewTask;
 
     public RecordingController(
         AudioCaptureService audio,
@@ -47,6 +49,9 @@ public sealed class RecordingController
     public event Action<float>? LevelChanged;
 
     public event Action<string>? Message;
+
+    /// <summary>录音中的实时识别文字，用于悬浮条预览。</summary>
+    public event Action<string>? PartialText;
 
     public RecordingState State { get; private set; } = RecordingState.Idle;
 
@@ -82,6 +87,7 @@ public sealed class RecordingController
             AppLog.Info($"开始录音：设备={_settings.InputDeviceNumber}，目标窗口=0x{_targetWindow.ToInt64():X}");
             _audio.Start(_settings.InputDeviceNumber);
             SetState(RecordingState.Recording);
+            StartPreview();
             AppLog.Info("录音已开始");
         }
         catch (Exception ex)
@@ -94,6 +100,9 @@ public sealed class RecordingController
 
     private async Task StopAndTranscribeAsync()
     {
+        SetState(RecordingState.Transcribing);
+        await StopPreviewAsync().ConfigureAwait(true);
+
         byte[] wav;
         try
         {
@@ -115,8 +124,6 @@ public sealed class RecordingController
             SetState(RecordingState.Idle);
             return;
         }
-
-        SetState(RecordingState.Transcribing);
 
         try
         {
@@ -160,6 +167,103 @@ public sealed class RecordingController
         {
             SetState(RecordingState.Idle);
         }
+    }
+
+    private void StartPreview()
+    {
+        _previewCts = new CancellationTokenSource();
+        var token = _previewCts.Token;
+        _previewTask = Task.Run(() => PreviewLoopAsync(token), token);
+    }
+
+    /// <summary>
+    /// 录音中每隔一段时间取最近几秒音频做一次增量识别，结果只用于悬浮条预览；
+    /// 松手后仍以整段转写结果为准。
+    /// </summary>
+    private async Task PreviewLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(1400, cancellationToken).ConfigureAwait(false);
+
+                if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
+                {
+                    break;
+                }
+
+                if (!_whisper.IsModelLoadedFor(_settings.ModelName))
+                {
+                    continue;
+                }
+
+                var pcm = _audio.GetRecentPcm(8);
+                if (pcm.Length < 16000 * 2)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+                    var raw = await _whisper.TranscribePcmAsync(pcm, timeout.Token).ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
+                    {
+                        break;
+                    }
+
+                    var text = TextPostProcessor.Clean(raw);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        PartialText?.Invoke(text);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 超时或停止录音：跳过这一轮预览。
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"实时预览失败：{ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止。
+        }
+    }
+
+    private async Task StopPreviewAsync()
+    {
+        var cts = _previewCts;
+        var task = _previewTask;
+        _previewCts = null;
+        _previewTask = null;
+
+        if (cts is null)
+        {
+            return;
+        }
+
+        cts.Cancel();
+
+        if (task is not null)
+        {
+            try
+            {
+                await task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+            }
+            catch
+            {
+                // 预览线程未在超时内退出时不再等待，整段转写会排在它后面。
+            }
+        }
+
+        cts.Dispose();
     }
 
     private void SetState(RecordingState state)

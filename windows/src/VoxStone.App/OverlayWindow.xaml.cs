@@ -19,6 +19,7 @@ public sealed partial class OverlayWindow : Window
     private readonly Rectangle[] _bars;
     private DispatcherTimer? _hideTimer;
     private int _pulse;
+    private bool _expanded;
 
     public OverlayWindow()
     {
@@ -58,6 +59,9 @@ public sealed partial class OverlayWindow : Window
         _hideTimer?.Stop();
         StatusText.Text = "正在聆听…";
         Dot.Visibility = Visibility.Visible;
+        PartialText.Text = string.Empty;
+        PartialText.Visibility = Visibility.Collapsed;
+        SetExpanded(false);
         _pulse = 0;
         _timer.Start();
         ShowOverlay();
@@ -73,9 +77,26 @@ public sealed partial class OverlayWindow : Window
         ShowOverlay();
     }
 
+    /// <summary>显示录音中的实时识别文字，并把悬浮条展开成两行。</summary>
+    public void ShowPartialText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        PartialText.Text = text;
+        PartialText.Visibility = Visibility.Visible;
+        SetExpanded(true);
+        ShowOverlay();
+    }
+
     public void ShowMessage(string message)
     {
         StatusText.Text = message;
+        PartialText.Text = string.Empty;
+        PartialText.Visibility = Visibility.Collapsed;
+        SetExpanded(false);
         _timer.Stop();
         ResetBars();
         ShowOverlay();
@@ -108,6 +129,9 @@ public sealed partial class OverlayWindow : Window
         _hideTimer?.Stop();
         _timer.Stop();
         ResetBars();
+        PartialText.Text = string.Empty;
+        PartialText.Visibility = Visibility.Collapsed;
+        SetExpanded(false);
         AppWindow.Hide();
     }
 
@@ -131,6 +155,19 @@ public sealed partial class OverlayWindow : Window
     {
         PositionBottomCenter();
         AppWindow.Show(false);
+    }
+
+    /// <summary>有实时文字时把悬浮条加宽加高，收起时恢复成胶囊尺寸。</summary>
+    private void SetExpanded(bool expanded)
+    {
+        if (_expanded == expanded)
+        {
+            return;
+        }
+
+        _expanded = expanded;
+        AppWindow.Resize(expanded ? new SizeInt32(560, 116) : new SizeInt32(288, 76));
+        PositionBottomCenter();
     }
 
     private void PositionBottomCenter()

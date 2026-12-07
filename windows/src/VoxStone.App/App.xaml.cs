@@ -70,6 +70,7 @@ public partial class App : Application
         Controller.StateChanged += state => _dispatcherQueue.TryEnqueue(() => ApplyState(state));
         Controller.LevelChanged += level => _dispatcherQueue.TryEnqueue(() => _overlay?.SetLevel(level));
         Controller.Message += message => _dispatcherQueue.TryEnqueue(() => ShowMessage(message));
+        Controller.PartialText += text => _dispatcherQueue.TryEnqueue(() => _overlay?.ShowPartialText(text));
 
         _overlay = new OverlayWindow();
         CreateTrayIcon();
