@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <RootNamespace>VoxStone.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\tray.ico</ApplicationIcon>
@@ -31,5 +31,11 @@
   <ItemGroup>
     <Content Include="Assets\tray.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- 未打包 WinUI 应用必须带上应用级 resources.pri，否则 LoadComponent 会抛 XamlParseException。
+       msbuild /t:Publish 不会自动复制它，这里在发布后补齐。 -->
+  <Target Name="CopyPriToPublish" AfterTargets="Publish" Condition="Exists('$(TargetDir)resources.pri')">
+    <Copy SourceFiles="$(TargetDir)resources.pri" DestinationFolder="$(PublishDir)" />
+  </Target>
 
 </Project>

@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentEngine: RecognitionEngine?
 
     private var isRecording = false
+    private var isStartingRecording = false
     private var pendingPartial = ""
     private var finishTimer: Timer?
     private var didWarnPermission = false
@@ -206,7 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startRecording() {
-        guard !isRecording else { return }
+        guard !isRecording, !isStartingRecording else { return }
+        isStartingRecording = true
         targetApp = NSWorkspace.shared.frontmostApplication
         vlog("开始录音，目标 App=\(targetApp?.bundleIdentifier ?? "nil")")
         let whisperAllowed = Settings.shared.usesWhisper && EntitlementManager.shared.canUseWhisper
@@ -214,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if fellBack { vlog("Whisper 体验次数已用完，本次回退系统识别") }
         ensurePermissions(whisper: whisperAllowed) { [weak self] granted in
             guard let self else { return }
+            self.isStartingRecording = false
             guard granted else {
                 let need = whisperAllowed ? "麦克风" : "麦克风」和「语音识别"
                 self.showAlert("需要「\(need)」权限。请到 系统设置 → 隐私与安全性 里授权后重试。")

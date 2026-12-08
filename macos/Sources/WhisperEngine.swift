@@ -331,6 +331,7 @@ final class WhisperEngine: RecognitionEngine {
     private var samples: [Float] = []
     private var partialTask: Task<Void, Never>?
     private var session = UUID()
+    private var lastPartialText = ""
 
     func start() throws {
         guard !isRunning else { return }
@@ -383,6 +384,7 @@ final class WhisperEngine: RecognitionEngine {
         startedAt = Date()
         isRunning = true
         session = UUID()
+        lastPartialText = ""
         startPartialLoop()
         // 模型没准备好时顺手预热，小文件下载/加载期间继续录音
         Task { @MainActor in
@@ -398,6 +400,7 @@ final class WhisperEngine: RecognitionEngine {
         partialTask?.cancel()
         partialTask = nil
         session = UUID()
+        lastPartialText = ""
         if engine.isRunning {
             engine.stop()
         }
@@ -416,10 +419,15 @@ final class WhisperEngine: RecognitionEngine {
         samplesLock.lock()
         let raw = samples
         samplesLock.unlock()
-        let audio = trimSilence(raw)
+        let speech = extractSpeech(raw,
+                                   leadingPadding: 4_800,
+                                   trailingPadding: 8_000,
+                                   minSpeechSeconds: 0.2)
+        let audio = speech.audio
 
-        // 太短视为误触，避免 Whisper 对空白音频产生幻听内容
-        guard duration >= 0.35, audio.count > 8_000 else {
+        // 语音太短或几乎没有有效人声时直接跳过，避免 Whisper 对静音产生幻听
+        guard duration >= 0.35, audio.count > 6_400, speech.speechSeconds >= 0.3 else {
+            vlog("Whisper 跳过：语音不足 duration=\(String(format: "%.2f", duration))s speech=\(String(format: "%.2f", speech.speechSeconds))s run=\(String(format: "%.2f", speech.longestRunSeconds))s")
             onFinal?("")
             return
         }
@@ -432,10 +440,18 @@ final class WhisperEngine: RecognitionEngine {
             do {
                 let kit = try await WhisperModelManager.shared.load(model: model)
                 let results = try await kit.transcribe(audioArray: audio, decodeOptions: Self.finalOptions)
-                let text = cleanOutput(results.map(\.text).joined())
+                let rawText = results.map(\.text).joined()
+                let text = cleanOutput(rawText)
+                let quality = quality(of: results)
+                let rejected = shouldReject(text, results: results, speechSeconds: speech.speechSeconds)
                 await MainActor.run {
-                    vlog("Whisper 转写完成: 【\(text)】")
-                    self.onFinal?(text)
+                    vlog("Whisper 转写: raw=【\(rawText)】 clean=【\(text)】 avg=\(quality.avg.map { String(format: "%.2f", $0) } ?? "-") comp=\(quality.compression.map { String(format: "%.2f", $0) } ?? "-") speech=\(String(format: "%.2f", speech.speechSeconds))s run=\(String(format: "%.2f", speech.longestRunSeconds))s")
+                    if rejected {
+                        vlog("Whisper 过滤幻听: 【\(text)】")
+                        self.onFinal?("")
+                    } else {
+                        self.onFinal?(text)
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -458,15 +474,22 @@ final class WhisperEngine: RecognitionEngine {
                                                        detectLanguage: false,
                                                        skipSpecialTokens: true,
                                                        withoutTimestamps: true,
-                                                       suppressBlank: true)
+                                                       suppressBlank: true,
+                                                       compressionRatioThreshold: 2.2,
+                                                       logProbThreshold: -1.0,
+                                                       firstTokenLogProbThreshold: -1.2)
 
     private static let finalOptions = DecodingOptions(task: .transcribe,
                                                       language: "zh",
                                                       temperature: 0,
-                                                      temperatureFallbackCount: 1,
+                                                      temperatureFallbackCount: 0,
                                                       detectLanguage: false,
                                                       skipSpecialTokens: true,
+                                                      withoutTimestamps: true,
                                                       suppressBlank: true,
+                                                      compressionRatioThreshold: 2.2,
+                                                      logProbThreshold: -1.0,
+                                                      firstTokenLogProbThreshold: -1.2,
                                                       chunkingStrategy: .vad)
 
     private func startPartialLoop() {
@@ -492,19 +515,31 @@ final class WhisperEngine: RecognitionEngine {
             : samples
         samplesLock.unlock()
 
-        // 不足 0.8 秒先不转，避免空白音频产生幻听
-        guard snapshot.count > 12_800 else { return }
+        let speech = extractSpeech(snapshot,
+                                   leadingPadding: 2_400,
+                                   trailingPadding: 3_200,
+                                   minSpeechSeconds: 0.5)
+        // 只在用户还在说话时解码：静音或残留噪音反复喂给 base 模型正是实时预览幻听的主要来源
+        guard speech.audio.count > 6_400, speech.tailSpeechSeconds >= 0.15 else { return }
 
         guard let kit = await MainActor.run(body: {
             WhisperModelManager.shared.readyPreviewKit() ?? WhisperModelManager.shared.readyKit()
         }) else { return }
 
-        guard let results = try? await kit.transcribe(audioArray: snapshot, decodeOptions: Self.previewOptions) else { return }
+        guard let results = try? await kit.transcribe(audioArray: speech.audio, decodeOptions: Self.previewOptions) else { return }
         let text = cleanOutput(results.map(\.text).joined())
-        guard !text.isEmpty else { return }
+        let rejected = shouldReject(text, results: results, speechSeconds: speech.speechSeconds)
+        if rejected, !text.isEmpty {
+            await MainActor.run { vlog("Whisper 预览过滤: 【\(text)】") }
+        }
+        await publishPartial(rejected ? "" : text, session: sid)
+    }
 
+    private func publishPartial(_ text: String, session sid: UUID) async {
         await MainActor.run {
             guard self.isRunning, self.session == sid else { return }
+            guard text != self.lastPartialText else { return }
+            self.lastPartialText = text
             self.onPartial?(text)
         }
     }
@@ -526,7 +561,11 @@ final class WhisperEngine: RecognitionEngine {
                         "Thanks for watching.", "Thanks for watching",
                         "Thank you.", "Thank you",
                         "谢谢观看。", "谢谢观看", "感谢观看", "谢谢大家观看",
-                        "字幕由Amara.org社区提供", "字幕by索兰娅"]
+                        "谢谢收看", "感谢收看", "我们下期再见", "下期再见",
+                        "请订阅", "请订阅我的频道", "订阅我的频道", "点赞订阅",
+                        "请不吝点赞", "请不吝点赞订阅",
+                        "字幕由Amara.org社区提供", "字幕by索兰娅",
+                        "ご視聴ありがとうございました", "チャンネル登録お願いします"]
         var stripped = true
         while stripped && !text.isEmpty {
             stripped = false
@@ -538,10 +577,30 @@ final class WhisperEngine: RecognitionEngine {
             }
         }
         // 处理 "Thank You!"、重复多次、Thank God 等变体结尾
-        let pattern = #"(?i)[\s\p{P}]*(thank\s*you\s*for\s*watching|thanks\s*for\s*watching|thank\s*you|thanks|thank\s*god|谢谢观看|感谢观看|谢谢大家|谢谢收看|字幕由[^。！？]*提供)[\s\p{P}]*$"#
+        let pattern = #"(?i)[\s\p{P}]*(thank\s*you\s*for\s*watching|thanks\s*for\s*watching|thank\s*you|thanks|thank\s*god|谢谢观看|感谢观看|谢谢大家|谢谢收看|感谢收看|我们下期再见|下期再见|请订阅[^。！？]*|订阅我的频道|关注我的频道|请不吝点赞[^。！？]*|字幕由[^。！？]*提供|字幕by[^。！？]*|ご視聴[^。！？]*|チャンネル登録[^。！？]*|MBC\s*뉴스)[\s\p{P}]*$"#
         while let range = text.range(of: pattern, options: .regularExpression), !range.isEmpty {
             text.removeSubrange(range)
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // 去掉结尾一长串致谢/语气词，例如“谢谢大家谢谢好”“谢谢大家谢谢大家谢谢”
+        // 要求至少 5 个填充单元，避免误删正常说的“谢谢大家”
+        let fillerTail = #"(?i)(?:(?:谢谢|感谢|大家|各位|朋友们|观看|收看|收听|关注|点赞|订阅|转发|支持|再见|下期|拜拜|好|嗯|啊|哦|呃|thank\s*you|thanks|thank\s*god|[，,。.!！？?\s、])){5,}$"#
+        while let range = text.range(of: fillerTail, options: .regularExpression), !range.isEmpty {
+            text.removeSubrange(range)
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // 结尾同一个字重复两次以上（“直接用好好”“嗯嗯”），前面还有正文时视为幻听尾巴
+        let compact = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        var chars = Array(compact)
+        if chars.count >= 3, let last = chars.last {
+            var repeats = 0
+            while repeats < chars.count, chars[chars.count - 1 - repeats] == last {
+                repeats += 1
+            }
+            if repeats >= 2 && repeats < chars.count {
+                chars.removeLast(repeats)
+                text = String(chars).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            }
         }
         // 去掉尾部残留的连续省略号/点号
         while let last = text.last, last == "." || last == "…" || last == "。" || last == "，" || last == "," {
@@ -572,28 +631,201 @@ final class WhisperEngine: RecognitionEngine {
         return kana * 2 >= han
     }
 
-    /// 去掉首尾静音，避免 Whisper 对着空白音频编出「Thank you」
-    private func trimSilence(_ input: [Float]) -> [Float] {
-        guard !input.isEmpty else { return [] }
-        let window = 320 // 20ms
-        var firstLoud = -1
-        var lastLoud = -1
-        var index = 0
-        while index + window <= input.count {
-            var sum: Float = 0
-            for i in index..<(index + window) {
-                sum += input[i] * input[i]
+    /// 韩文幻听（例如 MBC 뉴스）
+    private func isKoreanHallucination(_ text: String) -> Bool {
+        var hangul = 0
+        var han = 0
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0xAC00...0xD7AF:
+                hangul += 1
+            case 0x4E00...0x9FFF:
+                han += 1
+            default:
+                break
             }
-            if sqrt(sum / Float(window)) > 0.003 {
-                if firstLoud < 0 { firstLoud = index }
-                lastLoud = index + window
-            }
-            index += window
         }
-        guard firstLoud >= 0, lastLoud > firstLoud else { return [] }
-        let start = max(0, firstLoud - 8_000)         // 留 0.5 秒
-        let end = min(input.count, lastLoud + 12_800) // 留 0.8 秒
-        return Array(input[start..<end])
+        return hangul > 0 && han == 0
+    }
+
+    /// 识别结果的置信度：平均对数概率越低越不可信，压缩比越高越像复读
+    private func quality(of results: [TranscriptionResult]) -> (avg: Float?, compression: Float?) {
+        let segments = results.flatMap { $0.segments }
+        guard !segments.isEmpty else { return (nil, nil) }
+        return (segments.map { $0.avgLogprob }.min(),
+                segments.map { $0.compressionRatio }.max())
+    }
+
+    private func shouldReject(_ text: String, results: [TranscriptionResult], speechSeconds: Double) -> Bool {
+        guard !text.isEmpty else { return true }
+
+        let q = quality(of: results)
+        if let compression = q.compression, compression > 2.4 { return true }
+        if let avg = q.avg {
+            if avg < -2.0 { return true }
+            if avg < -1.2 && text.count >= 6 { return true }
+        }
+
+        if isJapaneseHallucination(text) || isKoreanHallucination(text) { return true }
+        if isKnownHallucination(text) { return true }
+        if isRepetitive(text) { return true }
+
+        // 语速上限：正常中文口述每秒约 4~6 字，远超这个密度基本是模型在编
+        if text.count > Int(speechSeconds * 12) + 12 { return true }
+
+        // 不到 1 秒的音频只识别出一个字，多半是环境噪音
+        let compact = String(text.filter { $0.isLetter || $0.isNumber })
+        if compact.count <= 1 && speechSeconds < 1.0 { return true }
+        return false
+    }
+
+    /// Whisper 在静音段常输出的固定模板
+    private func isKnownHallucination(_ text: String) -> Bool {
+        let patterns = [
+            #"(?i)(请不吝点赞|明镜与点点栏目|字幕由\s*amara|amara\.org|字幕by|thank you for watching|thanks for watching|subscribe to|ご視聴|チャンネル登録|ありがとうございました|mbc\s*뉴스)"#,
+            #"^(点赞|关注|订阅|转发|打赏|谢谢观看|感谢观看|我们下期再见|下期再见)[。！!，,、\s]*$"#
+        ]
+        return patterns.contains {
+            text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+
+    /// 整段复读或字符种类过少，通常是解码循环
+    private func isRepetitive(_ text: String) -> Bool {
+        let compact = text.filter { $0.isLetter || $0.isNumber }
+        guard compact.count >= 4 else { return false }
+        let chars = Array(compact)
+        if Set(chars).count == 1 { return true }
+
+        // 同一个字连续出现 3 次以上（好好好、谢谢谢）
+        var run = 1
+        for index in 1..<chars.count {
+            run = chars[index] == chars[index - 1] ? run + 1 : 1
+            if run >= 3 { return true }
+        }
+
+        // 整段是同一个 3~6 字片段的重复（好好有好好有）
+        if chars.count >= 6 {
+            for length in 3...min(6, chars.count / 2) where chars.count % length == 0 {
+                let pattern = Array(chars[0..<length])
+                var repeated = true
+                var index = length
+                while index < chars.count {
+                    if Array(chars[index..<index + length]) != pattern {
+                        repeated = false
+                        break
+                    }
+                    index += length
+                }
+                if repeated { return true }
+            }
+        }
+
+        guard chars.count >= 8 else { return false }
+        let maxPattern = min(6, chars.count / 3)
+        if maxPattern >= 2 {
+            for length in 2...maxPattern {
+                let pattern = Array(chars[0..<length])
+                var index = 0
+                var repeats = 0
+                while index + length <= chars.count,
+                      Array(chars[index..<index + length]) == pattern {
+                    repeats += 1
+                    index += length
+                }
+                if repeats >= 3 && index >= chars.count - 2 { return true }
+            }
+        }
+
+        return Double(Set(chars).count) / Double(chars.count) < 0.2
+    }
+
+    private struct SpeechExtraction {
+        let audio: [Float]
+        let speechSeconds: Double
+        let totalSeconds: Double
+        let longestRunSeconds: Double
+        let tailSpeechSeconds: Double
+    }
+
+    /// 基于能量做轻量 VAD：去掉首尾静音，并在几乎没有有效人声时直接返回空音频
+    private func extractSpeech(_ input: [Float],
+                               leadingPadding: Int,
+                               trailingPadding: Int,
+                               minSpeechSeconds: Double) -> SpeechExtraction {
+        let sampleRate = 16_000
+        let frameLength = 320 // 20ms
+        let frameSeconds = Double(frameLength) / Double(sampleRate)
+        let totalSeconds = Double(input.count) / Double(sampleRate)
+        guard input.count >= frameLength else {
+            return SpeechExtraction(audio: [], speechSeconds: 0, totalSeconds: totalSeconds,
+                                    longestRunSeconds: 0, tailSpeechSeconds: 0)
+        }
+
+        let frameCount = input.count / frameLength
+        var levels = [Float](repeating: 0, count: frameCount)
+        for frame in 0..<frameCount {
+            let start = frame * frameLength
+            var sum: Float = 0
+            for index in start..<(start + frameLength) {
+                sum += input[index] * input[index]
+            }
+            levels[frame] = sqrt(sum / Float(frameLength))
+        }
+
+        // 用最安静的 10% 帧估计底噪。阈值上限不能压得太低，
+        // 否则持续的环境噪音会整段被当成“人声”送进 Whisper。
+        let sorted = levels.sorted()
+        let noiseFloor = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.1))]
+        let threshold = min(max(0.003, noiseFloor * 3.0), 0.04)
+
+        var active = [Bool](repeating: false, count: frameCount)
+        for frame in 0..<frameCount where levels[frame] > threshold {
+            active[frame] = true
+        }
+
+        // 向两侧扩 2 帧，保留字头字尾的辅音
+        var expanded = active
+        for frame in 0..<frameCount where active[frame] {
+            for offset in max(0, frame - 2)...min(frameCount - 1, frame + 2) {
+                expanded[offset] = true
+            }
+        }
+
+        guard let first = expanded.firstIndex(of: true),
+              let last = expanded.lastIndex(of: true) else {
+            return SpeechExtraction(audio: [], speechSeconds: 0, totalSeconds: totalSeconds,
+                                    longestRunSeconds: 0, tailSpeechSeconds: 0)
+        }
+
+        // 敲键盘、碰到麦克风这类短促噪音通常只有一两帧，真人说话会形成连续的音节
+        var longestRun = 0
+        var currentRun = 0
+        for flag in expanded {
+            currentRun = flag ? currentRun + 1 : 0
+            longestRun = max(longestRun, currentRun)
+        }
+
+        let speechSeconds = Double(expanded.filter { $0 }.count) * frameSeconds
+        let tailFrames = min(frameCount, Int(0.8 / frameSeconds))
+        let tailSpeechSeconds = Double(expanded.suffix(tailFrames).filter { $0 }.count) * frameSeconds
+        let longestRunSeconds = Double(longestRun) * frameSeconds
+
+        let empty = SpeechExtraction(audio: [], speechSeconds: speechSeconds,
+                                     totalSeconds: totalSeconds,
+                                     longestRunSeconds: longestRunSeconds,
+                                     tailSpeechSeconds: tailSpeechSeconds)
+        guard speechSeconds >= minSpeechSeconds, longestRunSeconds >= 0.12 else { return empty }
+        // 超过 2 秒的录音里有效人声不足 8%，基本是静音或环境噪音
+        if totalSeconds > 2.0 && speechSeconds / totalSeconds < 0.08 { return empty }
+
+        let start = max(0, first * frameLength - leadingPadding)
+        let end = min(input.count, (last + 1) * frameLength + trailingPadding)
+        return SpeechExtraction(audio: Array(input[start..<end]),
+                                speechSeconds: speechSeconds,
+                                totalSeconds: totalSeconds,
+                                longestRunSeconds: longestRunSeconds,
+                                tailSpeechSeconds: tailSpeechSeconds)
     }
 
     private func append(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) {

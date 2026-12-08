@@ -40,6 +40,17 @@ jobs:
       - name: Publish App (win-x64)
         run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
+      - name: Verify XAML resources.pri
+        shell: pwsh
+        run: |
+          $dst = Join-Path $env:GITHUB_WORKSPACE 'publish\resources.pri'
+          if (-not (Test-Path $dst)) {
+            $pri = Get-ChildItem -Path 'src\VoxStone.App\bin','src\VoxStone.App\obj' -Recurse -Filter 'resources.pri' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($pri) { Copy-Item $pri.FullName $dst -Force }
+          }
+          if (-not (Test-Path $dst)) { throw 'resources.pri 未生成，已中止打包' }
+          Get-Item $dst | Select-Object FullName, Length
+
       - name: Add diagnostics scripts
         run: |
           Copy-Item diagnose.ps1 "$env:GITHUB_WORKSPACE\publish\"

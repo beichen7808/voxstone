@@ -75,7 +75,16 @@ public partial class App : Application
         Controller.Message += message => _dispatcherQueue.TryEnqueue(() => ShowMessage(message));
         Controller.PartialText += text => _dispatcherQueue.TryEnqueue(() => _overlay?.ShowPartialText(text));
 
-        _overlay = new OverlayWindow();
+        try
+        {
+            _overlay = new OverlayWindow();
+        }
+        catch (Exception ex)
+        {
+            // XAML 资源缺失等问题不应该让整个 App 闪退，至少保留托盘和热键并留下日志
+            AppLog.Error($"悬浮条创建失败 HRESULT=0x{ex.HResult:X8}", ex);
+            _overlay = null;
+        }
         CreateTrayIcon();
         RegisterHotkey();
         PreloadModel();
@@ -91,7 +100,15 @@ public partial class App : Application
     {
         if (_mainWindow is null)
         {
-            _mainWindow = new MainWindow();
+            try
+            {
+                _mainWindow = new MainWindow();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error($"设置窗口创建失败 HRESULT=0x{ex.HResult:X8}", ex);
+                return;
+            }
         }
 
         _mainWindow.AppWindow.Show(true);

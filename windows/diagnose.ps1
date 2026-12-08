@@ -57,6 +57,7 @@ Get-ChildItem -Path $AppDir -File -ErrorAction SilentlyContinue |
     ForEach-Object { Add-Line ("  " + $_.Name + " " + $_.Length) }
 
 Add-Line ""
+Add-Line ("XAML resources.pri: " + $(if (Test-Path (Join-Path $AppDir 'resources.pri')) { 'present' } else { 'MISSING' }))
 Add-Line "Whisper native files:"
 Get-ChildItem -Path $AppDir -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^(whisper|ggml|libwhisper).*\.(dll|so|dylib)$' } |
