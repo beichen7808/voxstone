@@ -7,7 +7,9 @@ let package = Package(
         .macOS(.v14)
     ],
     dependencies: [
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "0.18.0")
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "0.18.0"),
+        // Intel 构建机的 Swift 6.1 无法解析 1.3+（要求 Swift 6.2+），显式锁定兼容版本
+        .package(url: "https://github.com/apple/swift-collections.git", exact: "1.2.1")
     ],
     targets: [
         .executableTarget(
