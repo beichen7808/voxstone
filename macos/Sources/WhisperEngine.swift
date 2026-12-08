@@ -487,7 +487,7 @@ final class WhisperEngine: RecognitionEngine {
                 let text = cleanOutput(rawText)
                 let quality = quality(of: results)
                 let rejected = shouldReject(text, results: results, speechSeconds: speech.speechSeconds)
-                let output = rejected ? "" : PunctuationRestorer.shared.restore(text)
+                let output = rejected ? "" : NumberNormalizer.normalize(PunctuationRestorer.shared.restore(text))
                 await MainActor.run {
                     vlog("Whisper 转写: raw=【\(rawText)】 clean=【\(text)】 out=【\(output)】 avg=\(quality.avg.map { String(format: "%.2f", $0) } ?? "-") comp=\(quality.compression.map { String(format: "%.2f", $0) } ?? "-") speech=\(String(format: "%.2f", speech.speechSeconds))s run=\(String(format: "%.2f", speech.longestRunSeconds))s")
                     if rejected {
@@ -612,7 +612,7 @@ final class WhisperEngine: RecognitionEngine {
         if rejected, !text.isEmpty {
             await MainActor.run { vlog("Whisper 预览过滤: 【\(text)】") }
         }
-        let output = rejected ? "" : PunctuationRestorer.shared.restore(text, log: false)
+        let output = rejected ? "" : NumberNormalizer.normalize(PunctuationRestorer.shared.restore(text, log: false))
         await publishPartial(output, session: sid)
     }
 
