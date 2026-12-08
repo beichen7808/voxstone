@@ -40,16 +40,27 @@ jobs:
       - name: Publish App (win-x64)
         run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
-      - name: Verify XAML resources.pri
+      - name: Verify WinUI XAML resources
         shell: pwsh
         run: |
-          $dst = Join-Path $env:GITHUB_WORKSPACE 'publish\resources.pri'
-          if (-not (Test-Path $dst)) {
-            $pri = Get-ChildItem -Path 'src\VoxStone.App\bin','src\VoxStone.App\obj' -Recurse -Filter 'resources.pri' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($pri) { Copy-Item $pri.FullName $dst -Force }
+          $publish = Join-Path $env:GITHUB_WORKSPACE 'publish'
+          $bin = 'src\VoxStone.App\bin\x64\Release\net8.0-windows10.0.19041.0'
+
+          $pri = Join-Path $publish 'resources.pri'
+          if (-not (Test-Path $pri)) {
+            $src = Get-ChildItem -Path $bin -Recurse -Filter '*.pri' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -notin @('Microsoft.UI.pri','Microsoft.UI.Xaml.Controls.pri') } |
+              Select-Object -First 1
+            if ($src) { Copy-Item $src.FullName $pri -Force }
           }
-          if (-not (Test-Path $dst)) { throw 'resources.pri 未生成，已中止打包' }
-          Get-Item $dst | Select-Object FullName, Length
+          if (-not (Test-Path $pri)) { throw 'resources.pri 未生成，已中止打包' }
+
+          Get-ChildItem -Path $bin -Recurse -Filter '*.xbf' -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $publish $_.Name) -Force }
+          if (-not (Test-Path (Join-Path $publish 'OverlayWindow.xbf'))) { throw 'XAML XBF 未进入发布目录' }
+
+          Get-ChildItem $publish -Filter '*.xbf' | Select-Object Name, Length
+          Get-Item $pri | Select-Object FullName, Length
 
       - name: Add diagnostics scripts
         run: |

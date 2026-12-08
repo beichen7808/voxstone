@@ -14,6 +14,8 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- 未打包应用也需要单项目 MSIX 工具链来生成 resources.pri，否则 XAML 无法加载 -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -32,10 +34,18 @@
     <Content Include="Assets\tray.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- 未打包 WinUI 应用必须带上应用级 resources.pri，否则 LoadComponent 会抛 XamlParseException。
-       msbuild /t:Publish 不会自动复制它，这里在发布后补齐。 -->
-  <Target Name="CopyPriToPublish" AfterTargets="Publish" Condition="Exists('$(TargetDir)resources.pri')">
-    <Copy SourceFiles="$(TargetDir)resources.pri" DestinationFolder="$(PublishDir)" />
+  <!-- 未打包 WinUI 应用运行时按 resources.pri + XBF 加载 XAML。
+       msbuild /t:Publish 不会自动复制这些资源，这里在发布后补齐。 -->
+  <Target Name="CopyWinUIResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <WinUIXbfFiles Include="$(TargetDir)*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WinUIXbfFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(TargetDir)resources.pri" DestinationFolder="$(PublishDir)"
+          Condition="Exists('$(TargetDir)resources.pri')" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pri" DestinationFiles="$(PublishDir)resources.pri"
+          Condition="!Exists('$(TargetDir)resources.pri') And Exists('$(TargetDir)$(TargetName).pri')" />
+    <Message Importance="high" Text="WinUI 资源：XBF=@(WinUIXbfFiles)" />
   </Target>
 
 </Project>
