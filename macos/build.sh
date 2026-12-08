@@ -21,11 +21,26 @@ rm -rf "$APP_BUNDLE"
 rm -rf "$OLD_APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 
+# 离线标点模型体积较大，不提交到 git，构建时按需下载
+PUNCT_MODEL="Resources/punct/model.int8.onnx"
+if [ ! -s "$PUNCT_MODEL" ]; then
+    echo "下载离线标点模型..."
+    mkdir -p Resources/punct
+    curl -L --fail --retry 2 -o "$PUNCT_MODEL.tmp" \
+        "https://hf-mirror.com/ranger810/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/resolve/main/model.int8.onnx" \
+        || curl -L --fail --retry 2 -o "$PUNCT_MODEL.tmp" \
+        "https://huggingface.co/ranger810/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/resolve/main/model.int8.onnx"
+    mv "$PUNCT_MODEL.tmp" "$PUNCT_MODEL"
+fi
+
 cp "$BIN_PATH/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp Vendor/onnxruntime/lib/libonnxruntime.dylib "$APP_BUNDLE/Contents/MacOS/"
 cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp icon/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp icon/icon.png "$APP_BUNDLE/Contents/Resources/AppIcon.png"
+mkdir -p "$APP_BUNDLE/Contents/Resources/punct"
+cp "$PUNCT_MODEL" "$APP_BUNDLE/Contents/Resources/punct/"
 
 # 发布时由 CI 注入 tag 版本号（如 v1.4.1 -> 1.4.1）
 if [ -n "${APP_VERSION:-}" ]; then
@@ -38,6 +53,16 @@ xattr -cr "$APP_BUNDLE"
 # 优先用固定的本地开发证书签名，保证重编译后授权不丢；没有则回退 ad-hoc
 # CI 中传入 SIGN_IDENTITY（Developer ID Application: ...）时会启用强化运行时和权限声明
 ENTITLEMENTS="${ENTITLEMENTS:-Resources/VoxStone.entitlements}"
+
+# 先给内嵌的 onnxruntime 签名，避免 --deep 漏签导致加载失败
+DYLIB="$APP_BUNDLE/Contents/MacOS/libonnxruntime.dylib"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$DYLIB"
+elif codesign --force --sign "VoiceInput Local Signing" "$DYLIB" 2>/dev/null; then
+    :
+else
+    codesign --force --sign - "$DYLIB"
+fi
 
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     echo "使用 Developer ID 签名: $SIGN_IDENTITY"

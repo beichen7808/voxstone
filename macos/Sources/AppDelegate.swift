@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in
                     WhisperModelManager.shared.prepareInBackground(model: Settings.shared.whisperModel)
                     WhisperModelManager.shared.preparePreviewInBackground()
+                    PunctuationRestorer.shared.prewarm()
                 }
             }
         }
@@ -87,6 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isPreview: Bool {
         ProcessInfo.processInfo.environment["VOICEINPUT_PREVIEW"] == "1"
             || CommandLine.arguments.contains("--preview")
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        PunctuationRestorer.shared.shutdown()
     }
 
     /// 再次点开 App（Finder/Dock）时直接打开设置窗口

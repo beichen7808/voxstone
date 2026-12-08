@@ -14,3 +14,4 @@ publish/
 .vs/
 *.user
 *.suo
+macos/Resources/punct/model.int8.onnx

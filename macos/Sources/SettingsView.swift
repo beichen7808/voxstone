@@ -1993,6 +1993,22 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.ink3)
                 }
+
+                Divider()
+
+                Toggle(isOn: Binding(
+                    get: { Settings.shared.autoPunctuate },
+                    set: { Settings.shared.autoPunctuate = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("自动补标点")
+                            .font(.callout)
+                        Text("连续说话时用本地模型补全逗号、句号，不联网")
+                            .font(.caption)
+                            .foregroundStyle(Theme.ink2)
+                    }
+                }
+                .toggleStyle(.switch)
             }
         }
     }

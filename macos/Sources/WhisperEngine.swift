@@ -445,13 +445,14 @@ final class WhisperEngine: RecognitionEngine {
                 let text = cleanOutput(rawText)
                 let quality = quality(of: results)
                 let rejected = shouldReject(text, results: results, speechSeconds: speech.speechSeconds)
+                let output = rejected ? "" : PunctuationRestorer.shared.restore(text)
                 await MainActor.run {
-                    vlog("Whisper 转写: raw=【\(rawText)】 clean=【\(text)】 avg=\(quality.avg.map { String(format: "%.2f", $0) } ?? "-") comp=\(quality.compression.map { String(format: "%.2f", $0) } ?? "-") speech=\(String(format: "%.2f", speech.speechSeconds))s run=\(String(format: "%.2f", speech.longestRunSeconds))s")
+                    vlog("Whisper 转写: raw=【\(rawText)】 clean=【\(text)】 out=【\(output)】 avg=\(quality.avg.map { String(format: "%.2f", $0) } ?? "-") comp=\(quality.compression.map { String(format: "%.2f", $0) } ?? "-") speech=\(String(format: "%.2f", speech.speechSeconds))s run=\(String(format: "%.2f", speech.longestRunSeconds))s")
                     if rejected {
                         vlog("Whisper 过滤幻听: 【\(text)】")
                         self.onFinal?("")
                     } else {
-                        self.onFinal?(text)
+                        self.onFinal?(output)
                     }
                 }
             } catch {
@@ -543,7 +544,8 @@ final class WhisperEngine: RecognitionEngine {
         if rejected, !text.isEmpty {
             await MainActor.run { vlog("Whisper 预览过滤: 【\(text)】") }
         }
-        await publishPartial(rejected ? "" : text, session: sid)
+        let output = rejected ? "" : PunctuationRestorer.shared.restore(text, log: false)
+        await publishPartial(output, session: sid)
     }
 
     private func publishPartial(_ text: String, session sid: UUID) async {

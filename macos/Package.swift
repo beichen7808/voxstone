@@ -12,10 +12,20 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.2.1")
     ],
     targets: [
+        .target(
+            name: "CVozPunct",
+            path: "CVozPunct",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("onnxruntime"),
+                .unsafeFlags(["-L", "Vendor/onnxruntime/lib"])
+            ]
+        ),
         .executableTarget(
             name: "VoiceInput",
             dependencies: [
-                .product(name: "WhisperKit", package: "WhisperKit")
+                .product(name: "WhisperKit", package: "WhisperKit"),
+                "CVozPunct"
             ],
             path: "Sources"
         )

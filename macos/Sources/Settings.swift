@@ -84,6 +84,12 @@ final class Settings {
         set { defaults.set(newValue, forKey: "whisperModel") }
     }
 
+    /// 使用本地标点模型为连续语音补全逗号、句号
+    var autoPunctuate: Bool {
+        get { defaults.object(forKey: "autoPunctuate") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoPunctuate") }
+    }
+
     // MARK: - 外观与启动
 
     /// "system" / "light" / "dark"
