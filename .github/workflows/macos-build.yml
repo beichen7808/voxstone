@@ -52,9 +52,7 @@ jobs:
           path: |
             macos/.build
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swift-universal-${{ hashFiles('macos/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-swift-
+          key: ${{ runner.os }}-swift-universal-v2-${{ hashFiles('macos/Package.resolved') }}
 
       - name: Import Developer ID certificate
         if: env.MACOS_SIGNING == 'true'
