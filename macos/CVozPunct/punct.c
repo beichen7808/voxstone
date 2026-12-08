@@ -185,16 +185,23 @@ static int utf8_len(unsigned char c) {
 
 typedef struct {
     int* ids;
+    char** tokens;
     int count;
     int cap;
 } IdList;
 
-static void ids_push(IdList* l, int id) {
+static void ids_push(IdList* l, int id, const char* start, int len) {
     if (l->count == l->cap) {
         l->cap = l->cap ? l->cap * 2 : 128;
         l->ids = realloc(l->ids, (size_t)l->cap * sizeof(int));
+        l->tokens = realloc(l->tokens, (size_t)l->cap * sizeof(char*));
     }
-    l->ids[l->count++] = id;
+    char* t = malloc((size_t)len + 1);
+    memcpy(t, start, (size_t)len);
+    t[len] = '\0';
+    l->ids[l->count] = id;
+    l->tokens[l->count] = t;
+    l->count++;
 }
 
 static int lookup_char(const char* start, int len) {
@@ -223,7 +230,7 @@ static void tokenize(const char* text, IdList* out) {
                     const char* q = group_start;
                     while (q < p) {
                         int l = utf8_len((unsigned char)*q);
-                        ids_push(out, lookup_char(q, l));
+                        ids_push(out, lookup_char(q, l), q, l);
                         q += l;
                     }
                 } else {
@@ -232,7 +239,7 @@ static void tokenize(const char* text, IdList* out) {
                     if (n > 255) n = 255;
                     memcpy(buf, group_start, (size_t)n);
                     buf[n] = '\0';
-                    ids_push(out, map_get(buf));
+                    ids_push(out, map_get(buf), buf, n);
                 }
                 group_start = p;
             }
@@ -244,7 +251,7 @@ static void tokenize(const char* text, IdList* out) {
                 const char* q = group_start;
                 while (q < p) {
                     int l = utf8_len((unsigned char)*q);
-                    ids_push(out, lookup_char(q, l));
+                    ids_push(out, lookup_char(q, l), q, l);
                     q += l;
                 }
             } else {
@@ -253,7 +260,7 @@ static void tokenize(const char* text, IdList* out) {
                 if (n > 255) n = 255;
                 memcpy(buf, group_start, (size_t)n);
                 buf[n] = '\0';
-                ids_push(out, map_get(buf));
+                ids_push(out, map_get(buf), buf, n);
             }
         }
         (void)start;
@@ -325,13 +332,13 @@ static int run_segment(const int* ids, int n, int* classes) {
     return 0;
 }
 
-static char* assemble(const int* ids, const int* classes, int n, int punct_len) {
+static char* assemble(char* const* tokens, const int* classes, int n, int punct_len) {
     size_t cap = (size_t)n * 8 + 32;
     char* out = malloc(cap);
     size_t used = 0;
     int prev_ascii = 0;
     for (int i = 0; i < punct_len && i < n; i++) {
-        const char* tok = (ids[i] >= 0 && ids[i] < g_token_count) ? g_id2token[ids[i]] : "<unk>";
+        const char* tok = tokens[i];
         int ascii = tok[0] && utf8_len((unsigned char)tok[0]) == 1;
         if (used > 0 && prev_ascii && ascii && used + 1 < cap) {
             out[used++] = ' ';
@@ -365,6 +372,7 @@ static char* add_punct_locked(const char* text) {
     tokenize(text, &ids);
     if (ids.count == 0) {
         free(ids.ids);
+        free(ids.tokens);
         return strdup(text);
     }
 
@@ -384,6 +392,8 @@ static char* add_punct_locked(const char* text) {
         int* classes = calloc((size_t)n, sizeof(int));
         if (run_segment(ids.ids + this_start, n, classes) != 0) {
             free(classes);
+            for (int j = 0; j < ids.count; j++) free(ids.tokens[j]);
+            free(ids.tokens);
             free(ids.ids);
             free(result);
             return NULL;
@@ -417,9 +427,11 @@ static char* add_punct_locked(const char* text) {
         free(classes);
     }
 
-    char* out = assemble(ids.ids, result, ids.count, result_len);
+    char* out = assemble(ids.tokens, result, ids.count, result_len);
     free(result);
     free(ids.ids);
+    for (int i = 0; i < ids.count; i++) free(ids.tokens[i]);
+    free(ids.tokens);
     return out;
 }
 

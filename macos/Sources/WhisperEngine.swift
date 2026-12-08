@@ -638,6 +638,8 @@ final class WhisperEngine: RecognitionEngine {
         // 静音段常见的日文幻听，整段丢弃
         if isJapaneseHallucination(normalized) { return "" }
         var text = normalized
+        // 特殊 token 泄漏兜底：模型遇到词表外内容时可能输出 <unk> 或 <|...|>
+        text = text.replacingOccurrences(of: #"<unk>|<\|[^|]*\|>"#, with: "", options: .regularExpression)
         // Whisper 偶尔在汉字或中文标点后插入空格，影响断句观感，这里去掉
         text = text.replacingOccurrences(of: #"(?<=[\p{Han}，。！？、；：])\s+(?=\p{Han})"#,
                                          with: "",
