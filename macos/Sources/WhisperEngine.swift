@@ -439,7 +439,8 @@ final class WhisperEngine: RecognitionEngine {
             _ = await loop?.value
             do {
                 let kit = try await WhisperModelManager.shared.load(model: model)
-                let results = try await kit.transcribe(audioArray: audio, decodeOptions: Self.finalOptions)
+                let options = finalOptions(for: kit, audioSeconds: Double(audio.count) / 16_000)
+                let results = try await kit.transcribe(audioArray: audio, decodeOptions: options)
                 let rawText = results.map(\.text).joined()
                 let text = cleanOutput(rawText)
                 let quality = quality(of: results)
@@ -471,6 +472,7 @@ final class WhisperEngine: RecognitionEngine {
                                                        language: "zh",
                                                        temperature: 0,
                                                        temperatureFallbackCount: 0,
+                                                       usePrefillCache: false,
                                                        detectLanguage: false,
                                                        skipSpecialTokens: true,
                                                        withoutTimestamps: true,
@@ -483,6 +485,7 @@ final class WhisperEngine: RecognitionEngine {
                                                       language: "zh",
                                                       temperature: 0,
                                                       temperatureFallbackCount: 0,
+                                                      usePrefillCache: false,
                                                       detectLanguage: false,
                                                       skipSpecialTokens: true,
                                                       withoutTimestamps: true,
@@ -491,6 +494,14 @@ final class WhisperEngine: RecognitionEngine {
                                                       logProbThreshold: -1.0,
                                                       firstTokenLogProbThreshold: -1.2,
                                                       chunkingStrategy: .vad)
+
+    /// 按音频长度组装最终解码参数：
+    /// - 30 秒以内不切块，避免 VAD 在句子中间切开后拼接导致断句混乱
+    private func finalOptions(for kit: WhisperKit, audioSeconds: Double) -> DecodingOptions {
+        var options = Self.finalOptions
+        options.chunkingStrategy = audioSeconds > 28 ? .vad : nil
+        return options
+    }
 
     private func startPartialLoop() {
         let sid = session
@@ -557,6 +568,13 @@ final class WhisperEngine: RecognitionEngine {
         // 静音段常见的日文幻听，整段丢弃
         if isJapaneseHallucination(normalized) { return "" }
         var text = normalized
+        // Whisper 偶尔在汉字或中文标点后插入空格，影响断句观感，这里去掉
+        text = text.replacingOccurrences(of: #"(?<=[\p{Han}，。！？、；：])\s+(?=\p{Han})"#,
+                                         with: "",
+                                         options: .regularExpression)
+        // 模型偶尔输出半角逗号，中文语境统一成全角
+        text = text.replacingOccurrences(of: #"(?<=\p{Han}),"#, with: "，", options: .regularExpression)
+        text = text.replacingOccurrences(of: #",(?=\p{Han})"#, with: "，", options: .regularExpression)
         let suffixes = ["Thank you for watching.", "Thank you for watching",
                         "Thanks for watching.", "Thanks for watching",
                         "Thank you.", "Thank you",

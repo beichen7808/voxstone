@@ -16,6 +16,13 @@ public sealed class WhisperService : IDisposable
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
+    /// <summary>国内镜像优先，失败再回退官方源</summary>
+    private static readonly string[] DownloadHosts =
+    {
+        "https://hf-mirror.com",
+        "https://huggingface.co"
+    };
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private WhisperFactory? _factory;
     private WhisperProcessor? _processor;
@@ -64,11 +71,44 @@ public sealed class WhisperService : IDisposable
             return;
         }
 
-        AppLog.Info($"开始下载模型：{model.FileName} <- {model.DownloadUrl}");
+        Exception? lastError = null;
+        foreach (var host in DownloadHosts)
+        {
+            var url = $"{host}/ggerganov/whisper.cpp/resolve/main/{model.FileName}";
+            try
+            {
+                AppLog.Info($"开始下载模型：{model.FileName} <- {url}");
+                var received = await DownloadFromAsync(url, target, model, progress, cancellationToken)
+                    .ConfigureAwait(false);
+                AppLog.Info($"模型下载完成：{target}，{received} 字节");
+                progress?.Report(1);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                AppLog.Warn($"从 {host} 下载模型失败：{ex.Message}");
+                TryDelete(target + ".download");
+            }
+        }
 
+        throw new IOException("模型下载失败，请检查网络后重试（已尝试国内镜像与官方源）。", lastError);
+    }
+
+    private async Task<long> DownloadFromAsync(
+        string url,
+        string target,
+        WhisperModelInfo model,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
         var temp = target + ".download";
         using var response = await Http
-            .GetAsync(model.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
@@ -94,14 +134,29 @@ public sealed class WhisperService : IDisposable
 
         if (received < 1024 * 1024)
         {
-            File.Delete(temp);
+            TryDelete(temp);
             throw new IOException("模型下载不完整，请重试。");
         }
 
         File.Move(temp, target, overwrite: true);
         await WriteHashAsync(target, cancellationToken).ConfigureAwait(false);
-        AppLog.Info($"模型下载完成：{target}，{received} 字节");
-        progress?.Report(1);
+        return received;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // 清理失败不影响后续重试
+        }
+
     }
 
     public async Task LoadAsync(

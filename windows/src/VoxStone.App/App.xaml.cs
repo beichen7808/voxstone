@@ -13,6 +13,7 @@ namespace VoxStone.App;
 
 public partial class App : Application
 {
+    private static Mutex? _instanceMutex;
     private TaskbarIcon? _trayIcon;
     private HotkeyService? _hotkey;
     private MainWindow? _mainWindow;
@@ -42,6 +43,17 @@ public partial class App : Application
 
     public App()
     {
+        _instanceMutex = new Mutex(initiallyOwned: true, @"Local\VoxStone.SingleInstance", out var isFirstInstance);
+        if (!isFirstInstance)
+        {
+            Win32.MessageBoxW(IntPtr.Zero,
+                "语砚已经在运行，请在系统托盘中查看。",
+                "语砚 VoxStone",
+                0x00000040);
+            Environment.Exit(0);
+            return;
+        }
+
         InitializeComponent();
 
         AppLog.Info($"App 启动：版本 {typeof(App).Assembly.GetName().Version}，OS {Environment.OSVersion.VersionString}，架构 {RuntimeInformation.ProcessArchitecture}");

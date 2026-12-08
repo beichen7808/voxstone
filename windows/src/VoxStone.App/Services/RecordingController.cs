@@ -87,6 +87,13 @@ public sealed class RecordingController
 
     private void Start()
     {
+        if (!_whisper.IsModelAvailable(_settings.ModelName))
+        {
+            AppLog.Warn($"模型未下载，取消录音：{_settings.ModelName}");
+            Message?.Invoke("模型还没下载完成，请先打开设置下载模型");
+            return;
+        }
+
         try
         {
             _targetWindow = Win32.GetForegroundWindow();
