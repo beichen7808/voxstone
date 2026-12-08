@@ -48,6 +48,11 @@ enum AudioDeviceManager {
         return result
     }
 
+    /// 设备是否仍存在，避免切到已拔掉的麦克风后拿到 0 通道格式
+    static func isInputDeviceAvailable(_ deviceID: AudioDeviceID) -> Bool {
+        inputDevices().contains { $0.id == deviceID }
+    }
+
     /// 把 AVAudioEngine 的输入切到指定设备
     static func setInputDevice(_ deviceID: AudioDeviceID, on engine: AVAudioEngine) {
         guard let unit = engine.inputNode.audioUnit else { return }

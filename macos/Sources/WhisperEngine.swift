@@ -326,6 +326,29 @@ final class WhisperEngine: RecognitionEngine {
     private var startedAt: Date?
     private(set) var isRunning = false
 
+    /// 串行化 start/stop，避免快捷键抖动时重复安装 tap
+    private let stateLock = NSLock()
+    private var configObserver: NSObjectProtocol?
+
+    init() {
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            // 异步到下一轮主循环，避免在 engine.start() 持有锁时同步回调造成死锁
+            DispatchQueue.main.async {
+                self?.handleAudioConfigurationChange()
+            }
+        }
+    }
+
+    deinit {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+        }
+    }
+
     /// 已录到的 16kHz 采样，用于边说边出字
     private let samplesLock = NSLock()
     private var samples: [Float] = []
@@ -334,7 +357,10 @@ final class WhisperEngine: RecognitionEngine {
     private var lastPartialText = ""
 
     func start() throws {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard !isRunning else { return }
+
         samplesLock.lock()
         samples.removeAll(keepingCapacity: true)
         samplesLock.unlock()
@@ -348,21 +374,34 @@ final class WhisperEngine: RecognitionEngine {
         }
 
         let input = engine.inputNode
+        // 先彻底停掉上一轮会话，避免在已运行或已有 tap 的节点上重复安装导致原生异常
+        if engine.isRunning {
+            engine.stop()
+        }
+        input.removeTap(onBus: 0)
+        hasTap = false
+
         let savedMic = Settings.shared.microphoneDeviceID
         if savedMic > 0 {
-            AudioDeviceManager.setInputDevice(AudioDeviceID(savedMic), on: engine)
+            let id = AudioDeviceID(savedMic)
+            if AudioDeviceManager.isInputDeviceAvailable(id) {
+                AudioDeviceManager.setInputDevice(id, on: engine)
+            } else {
+                vlog("麦克风不可用，回退系统默认：id=\(savedMic)")
+            }
         }
+
         let inFormat = input.outputFormat(forBus: 0)
+        guard inFormat.sampleRate >= 8_000, inFormat.channelCount > 0 else {
+            throw NSError(domain: "VoiceInput", code: 12,
+                          userInfo: [NSLocalizedDescriptionKey: "麦克风不可用，请在系统设置中检查声音输入设备"])
+        }
         guard let conv = AVAudioConverter(from: inFormat, to: format) else {
             throw NSError(domain: "VoiceInput", code: 11,
                           userInfo: [NSLocalizedDescriptionKey: "音频格式转换初始化失败"])
         }
         converter = conv
 
-        if hasTap {
-            input.removeTap(onBus: 0)
-            hasTap = false
-        }
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { [weak self] buffer, _ in
             self?.append(buffer, to: format)
         }
@@ -394,7 +433,8 @@ final class WhisperEngine: RecognitionEngine {
     }
 
     func stop() {
-        guard isRunning else { return }
+        stateLock.lock()
+        let wasRunning = isRunning
         isRunning = false
         let loop = partialTask
         partialTask?.cancel()
@@ -404,14 +444,16 @@ final class WhisperEngine: RecognitionEngine {
         if engine.isRunning {
             engine.stop()
         }
-        if hasTap {
-            engine.inputNode.removeTap(onBus: 0)
-            hasTap = false
-        }
+        engine.inputNode.removeTap(onBus: 0)
+        hasTap = false
+        stateLock.unlock()
+
         if Settings.shared.muteSpeakerDuringRecording {
             AudioDeviceManager.setOutputMuted(false)
         }
         converter = nil
+
+        guard wasRunning else { return }
 
         let duration = Date().timeIntervalSince(startedAt ?? Date())
         startedAt = nil
@@ -465,6 +507,32 @@ final class WhisperEngine: RecognitionEngine {
     }
 
     // MARK: - 实时预览
+
+    /// 录音中麦克风被拔掉或切换时安全停止，避免下一轮在无效格式上安装 tap 崩溃
+    private func handleAudioConfigurationChange() {
+        stateLock.lock()
+        guard isRunning, let started = startedAt, Date().timeIntervalSince(started) > 0.5 else {
+            stateLock.unlock()
+            return
+        }
+        isRunning = false
+        partialTask?.cancel()
+        partialTask = nil
+        session = UUID()
+        lastPartialText = ""
+        if engine.isRunning {
+            engine.stop()
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        hasTap = false
+        stateLock.unlock()
+
+        if Settings.shared.muteSpeakerDuringRecording {
+            AudioDeviceManager.setOutputMuted(false)
+        }
+        vlog("音频设备发生变化，已停止本次录音")
+        onError?("麦克风连接发生变化，本次录音已停止，请重新按快捷键")
+    }
 
     /// 预览只看最近 15 秒，控制每次解码耗时
     private static let previewMaxSamples = 16_000 * 15
