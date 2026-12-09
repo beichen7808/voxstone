@@ -17,6 +17,8 @@ public sealed class RecordingController
 {
     private readonly AudioCaptureService _audio;
     private readonly WhisperService _whisper;
+    private readonly WhisperService? _previewWhisper;
+    private readonly bool _previewDedicated;
     private readonly TextInjector _injector;
     private readonly AppSettings _settings;
     private readonly UsageStatsStore _stats;
@@ -30,10 +32,13 @@ public sealed class RecordingController
         WhisperService whisper,
         TextInjector injector,
         AppSettings settings,
-        UsageStatsStore stats)
+        UsageStatsStore stats,
+        WhisperService? previewWhisper = null)
     {
         _audio = audio;
         _whisper = whisper;
+        _previewWhisper = previewWhisper;
+        _previewDedicated = previewWhisper is not null && !ReferenceEquals(previewWhisper, whisper);
         _injector = injector;
         _settings = settings;
         _stats = stats;
@@ -222,7 +227,8 @@ public sealed class RecordingController
                     break;
                 }
 
-                if (!_whisper.IsModelLoadedFor(_settings.ModelName))
+                var preview = _previewWhisper;
+                if (preview is null || !preview.IsLoaded)
                 {
                     continue;
                 }
@@ -235,9 +241,14 @@ public sealed class RecordingController
 
                 try
                 {
-                    // 不要用取消令牌中断原生解码：Whisper.net 在解码中途取消可能破坏上下文，
-                    // 导致紧接着的整段转写直接静默退出（没有托管异常）。
-                    var raw = await _whisper.TranscribePcmAsync(pcm, CancellationToken.None).ConfigureAwait(false);
+                    // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
+                    var previewWatch = Stopwatch.StartNew();
+                    var raw = await preview.TranscribePcmAsync(pcm).ConfigureAwait(false);
+                    if (previewWatch.ElapsedMilliseconds > 900)
+                    {
+                        AppLog.Info($"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms");
+                    }
+
                     if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
                     {
                         break;
@@ -277,10 +288,26 @@ public sealed class RecordingController
 
         if (task is not null)
         {
+            if (_previewDedicated)
+            {
+                // 独立预览上下文：结果直接丢弃，最多等 300ms，避免拖慢整段识别
+                try
+                {
+                    await task.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(true);
+                }
+                catch
+                {
+                    // 预览还在解码时直接放行。
+                }
+
+                _ = task.ContinueWith(_ => cts.Dispose(), TaskScheduler.Default);
+                return;
+            }
+
             var watch = Stopwatch.StartNew();
             try
             {
-                // 必须等当前预览解码彻底结束，避免它和最终转写同时使用同一个原生上下文
+                // 与整段转写共用同一个原生上下文时，必须等预览解码彻底结束
                 await task.ConfigureAwait(true);
             }
             catch (OperationCanceledException)

@@ -31,6 +31,8 @@ public partial class App : Application
 
     public WhisperService Whisper { get; private set; } = null!;
 
+    public WhisperService? PreviewWhisper { get; private set; }
+
     public TextInjector Injector { get; private set; } = null!;
 
     public UsageStatsStore Stats { get; private set; } = null!;
@@ -79,9 +81,36 @@ public partial class App : Application
         Audio = new AudioCaptureService();
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
         AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
+
+        // 预览用独立的小模型，解码快，也不占用整段转写的上下文
+        var tiny = ModelCatalog.All.FirstOrDefault(m => m.FileName == "ggml-tiny-q5_1.bin");
+        if (tiny is not null && Whisper.IsModelAvailable(tiny.FileName))
+        {
+            PreviewWhisper = new WhisperService(Whisper.ModelDirectory);
+            var preview = PreviewWhisper;
+            var language = Settings.Language;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await preview.LoadAsync(tiny.FileName, language).ConfigureAwait(false);
+                    AppLog.Info($"预览模型已就绪：{tiny.FileName}");
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"预览模型加载失败：{ex.Message}");
+                }
+            });
+        }
+        else
+        {
+            // 没下载 tiny 时退回主模型，停止录音时会等待预览解码结束
+            PreviewWhisper = Whisper;
+        }
+
         Injector = new TextInjector();
         Stats = new UsageStatsStore();
-        Controller = new RecordingController(Audio, Whisper, Injector, Settings, Stats);
+        Controller = new RecordingController(Audio, Whisper, Injector, Settings, Stats, PreviewWhisper);
 
         Controller.StateChanged += state => _dispatcherQueue.TryEnqueue(() => ApplyState(state));
         Controller.LevelChanged += level => _dispatcherQueue.TryEnqueue(() => _overlay?.SetLevel(level));
