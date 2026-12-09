@@ -65,6 +65,7 @@ public partial class App : Application
             AppLog.Error("未观察的任务异常", e.Exception);
             e.SetObserved();
         };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => AppLog.Info("进程退出");
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

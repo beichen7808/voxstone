@@ -149,6 +149,7 @@ public sealed class RecordingController
             }
 
             var watch = Stopwatch.StartNew();
+            AppLog.Info($"开始整段识别：{wav.Length} 字节，模型={_settings.ModelName}");
             var raw = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
             var text = TextPostProcessor.Clean(raw);
             AppLog.Info($"识别完成：原始 {raw.Length} 字符，清理后 {text.Length} 字符，耗时 {watch.ElapsedMilliseconds} ms");
@@ -234,10 +235,9 @@ public sealed class RecordingController
 
                 try
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
-
-                    var raw = await _whisper.TranscribePcmAsync(pcm, timeout.Token).ConfigureAwait(false);
+                    // 不要用取消令牌中断原生解码：Whisper.net 在解码中途取消可能破坏上下文，
+                    // 导致紧接着的整段转写直接静默退出（没有托管异常）。
+                    var raw = await _whisper.TranscribePcmAsync(pcm, CancellationToken.None).ConfigureAwait(false);
                     if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
                     {
                         break;
@@ -248,10 +248,6 @@ public sealed class RecordingController
                     {
                         PartialText?.Invoke(text);
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    // 超时或停止录音：跳过这一轮预览。
                 }
                 catch (Exception ex)
                 {
@@ -281,13 +277,24 @@ public sealed class RecordingController
 
         if (task is not null)
         {
+            var watch = Stopwatch.StartNew();
             try
             {
-                await task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(true);
+                // 必须等当前预览解码彻底结束，避免它和最终转写同时使用同一个原生上下文
+                await task.ConfigureAwait(true);
             }
-            catch
+            catch (OperationCanceledException)
             {
-                // 预览线程未在超时内退出时不再等待，整段转写会排在它后面。
+                // 正常停止。
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"等待预览线程结束失败：{ex.Message}");
+            }
+
+            if (watch.ElapsedMilliseconds > 500)
+            {
+                AppLog.Info($"预览线程结束耗时 {watch.ElapsedMilliseconds} ms");
             }
         }
 

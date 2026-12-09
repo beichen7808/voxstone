@@ -248,6 +248,8 @@ public sealed class WhisperService : IDisposable
             return await Task.Run(async () =>
             {
                 var builder = new StringBuilder();
+                var segments = 0;
+                AppLog.Info($"Whisper 原生转写开始：{wav.Length} 字节，模型={_loadedPath}");
                 await using var stream = new MemoryStream(wav, writable: false);
 
                 await foreach (var segment in processor
@@ -256,8 +258,10 @@ public sealed class WhisperService : IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     builder.Append(segment.Text);
+                    segments++;
                 }
 
+                AppLog.Info($"Whisper 原生转写完成：{segments} 段，{builder.Length} 字符");
                 return builder.ToString();
             }, cancellationToken).ConfigureAwait(false);
         }
