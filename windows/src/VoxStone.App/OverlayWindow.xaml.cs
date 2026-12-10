@@ -2,10 +2,14 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using VoxStone.Core.Native;
 using VoxStone.Core.Services;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace VoxStone.App;
@@ -21,6 +25,7 @@ public sealed partial class OverlayWindow : Window
     private DispatcherTimer? _hideTimer;
     private int _pulse;
     private bool _expanded;
+    private int _diagnosticCaptures;
 
     public OverlayWindow()
     {
@@ -93,10 +98,13 @@ public sealed partial class OverlayWindow : Window
         PartialText.Visibility = Visibility.Visible;
         SetExpanded(true);
         ShowOverlay();
-        var scale = XamlRoot?.RasterizationScale ?? 1;
+        RootGrid.UpdateLayout();
+        var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1;
         AppLog.Info(
             $"悬浮条显示实时文字：{text.Length} 字符，窗口 {AppWindow.Size.Width}x{AppWindow.Size.Height}，" +
-            $"缩放 {scale:F2}，胶囊高 {Pill.ActualHeight:F0}，文字高 {PartialText.ActualHeight:F0}");
+            $"缩放 {scale:F2}，胶囊 {Pill.ActualWidth:F0}x{Pill.ActualHeight:F0}，" +
+            $"文字 {PartialText.ActualWidth:F0}x{PartialText.ActualHeight:F0}");
+        _ = CaptureForDiagnosticsAsync();
     }
 
     public void ShowMessage(string message)
@@ -147,6 +155,56 @@ public sealed partial class OverlayWindow : Window
     {
         _pulse = (_pulse + 1) % 10;
         Dot.Opacity = 0.45 + 0.55 * Math.Abs(5 - _pulse) / 5.0;
+    }
+
+    /// <summary>
+    /// 目录里存在 capture.flag 时，把悬浮条渲染成 PNG 存到日志目录，
+    /// 用来确认实时文字究竟有没有画出来（最多 3 张）。
+    /// </summary>
+    private async Task CaptureForDiagnosticsAsync()
+    {
+        if (_diagnosticCaptures >= 3 || !File.Exists(Path.Combine(AppContext.BaseDirectory, "capture.flag")))
+        {
+            return;
+        }
+
+        var index = ++_diagnosticCaptures;
+        try
+        {
+            var bitmap = new RenderTargetBitmap();
+            await bitmap.RenderAsync(RootGrid);
+            var buffer = await bitmap.GetPixelsAsync();
+
+            var bytes = new byte[buffer.Length];
+            using (var reader = DataReader.FromBuffer(buffer))
+            {
+                reader.ReadBytes(bytes);
+            }
+
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VoxStone", "logs");
+            Directory.CreateDirectory(directory);
+            var file = Path.Combine(directory, $"overlay-{DateTime.Now:HHmmss}-{index}.png");
+
+            File.WriteAllBytes(file, Array.Empty<byte>());
+            using var stream = await FileRandomAccessStream.OpenAsync(file, FileAccessMode.ReadWrite);
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                (uint)bitmap.PixelWidth,
+                (uint)bitmap.PixelHeight,
+                96,
+                96,
+                bytes);
+            await encoder.FlushAsync();
+
+            AppLog.Info($"诊断截图：{file}（{bitmap.PixelWidth}x{bitmap.PixelHeight}）");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"诊断截图失败：{ex.Message}");
+        }
     }
 
     private void ResetBars()

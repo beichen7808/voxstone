@@ -3,7 +3,7 @@
     x:Class="VoxStone.App.OverlayWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Background="Transparent">
+    <Grid x:Name="RootGrid" Background="Transparent">
         <Border
             x:Name="Pill"
             HorizontalAlignment="Center"
