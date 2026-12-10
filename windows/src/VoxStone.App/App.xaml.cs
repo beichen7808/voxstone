@@ -96,18 +96,20 @@ public partial class App : Application
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
         AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
 
-        // 预览用独立的小模型，解码快，也不占用整段转写的上下文。
-        // 注意：ggml 的 Vulkan 设备初始化不能并发，主模型加载完再建预览模型。
-        var tiny = ModelCatalog.All.FirstOrDefault(m => m.FileName == "ggml-tiny-q5_1.bin");
-        if (tiny is not null && Whisper.IsModelAvailable(tiny.FileName))
+        // 预览用的模型：tiny 中文识别质量太差（实测全是错字），
+        // 按 small → base → tiny 的顺序挑第一个已下载的。
+        var previewCandidates = new[] { "ggml-small-q5_1.bin", "ggml-base-q5_1.bin", "ggml-tiny-q5_1.bin" };
+        var previewModel = previewCandidates.FirstOrDefault(Whisper.IsModelAvailable);
+        if (previewModel is not null)
         {
             PreviewWhisper = new WhisperService(Whisper.ModelDirectory);
-            _previewModelName = tiny.FileName;
+            _previewModelName = previewModel;
         }
         else
         {
-            // 没下载 tiny 时退回主模型，停止录音时会等待预览解码结束
-            PreviewWhisper = Whisper;
+            // 一个多余模型都没有时不预览：拿主模型做预览会把 GPU 占死
+            AppLog.Warn("没有可用于实时预览的小模型，本次不启用实时预览");
+            PreviewWhisper = null;
         }
 
         Injector = new TextInjector();

@@ -433,7 +433,7 @@ public sealed class RecordingController
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                await Task.Delay(1400, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(1800, cancellationToken).ConfigureAwait(false);
 
                 if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
                 {
@@ -446,10 +446,9 @@ public sealed class RecordingController
                     continue;
                 }
 
-                // 已经流式提交过的部分不再重复预览，只看还没算过的那一截，
-                // 否则胶囊里会把刚才说过的话重复显示一遍。
+                // 已经流式提交过的部分不再重复预览，只看还没算过的那一截
                 var pcm = _audio.GetPcmFrom(_committedBytes);
-                var maxPreview = BytesPerSecond * 8;
+                var maxPreview = BytesPerSecond * 7;
                 if (pcm.Length > maxPreview)
                 {
                     pcm = pcm[^maxPreview..];
@@ -460,10 +459,10 @@ public sealed class RecordingController
                     continue;
                 }
 
-                // 只把“确实有声音”的区间喂给 tiny：说话中间停两三秒时，
-                // 纯静音片段会被模型当成空白内容去编句子，这就是停顿后冒字的来源。
-                var segments = AudioPreprocessor.SpeechSegments(pcm);
-                if (segments.Count == 0)
+                // 整段只解码一次：以前按语音区间切成 3 段各算一次，
+                // 每次都要把音频补到 30 秒再跑编码器，GPU 被占满且上下文割裂，错字特别多。
+                var clip = AudioPreprocessor.TrimSilence(pcm);
+                if (clip.Length < 16000)
                 {
                     AppLog.Info("预览跳过：没有检测到语音区间");
                     continue;
@@ -472,40 +471,15 @@ public sealed class RecordingController
                 try
                 {
                     var previewWatch = Stopwatch.StartNew();
-                    var previewBuilder = new System.Text.StringBuilder();
-                    var decoded = 0;
-                    foreach (var segment in segments)
-                    {
-                        var segmentSeconds = segment.Length / 32000.0;
-                        // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
-                        var result = await preview
-                            .TranscribeDetailedAsync(WavWriter.FromPcm16(segment))
-                            .ConfigureAwait(false);
-                        decoded++;
-
-                        if (result.NoSpeechProbability >= 0.6f)
-                        {
-                            AppLog.Info(
-                                $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，{segmentSeconds:F1}s，" +
-                                $"文本={Summarize(TextPostProcessor.Clean(result.Text))}");
-                            continue;
-                        }
-
-                        var piece = TextPostProcessor.Clean(result.Text);
-                        if (string.IsNullOrWhiteSpace(piece) ||
-                            TextPostProcessor.LooksLikeHallucination(piece, segmentSeconds))
-                        {
-                            AppLog.Info($"预览丢弃疑似幻听：{piece.Length} 字符，{segmentSeconds:F1}s");
-                            continue;
-                        }
-
-                        previewBuilder.Append(piece);
-                    }
+                    var clipSeconds = clip.Length / 32000.0;
+                    var result = await preview
+                        .TranscribeDetailedAsync(WavWriter.FromPcm16(clip))
+                        .ConfigureAwait(false);
 
                     if (previewWatch.ElapsedMilliseconds > 900)
                     {
                         AppLog.Info(
-                            $"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms，{segments.Count} 段");
+                            $"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms，{clipSeconds:F1}s");
                     }
 
                     if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
@@ -513,10 +487,19 @@ public sealed class RecordingController
                         break;
                     }
 
-                    var text = previewBuilder.ToString().Trim();
-                    if (text.Length == 0)
+                    if (result.NoSpeechProbability >= 0.6f)
                     {
-                        AppLog.Info($"预览结果为空，跳过（{segments.Count} 段）");
+                        AppLog.Info(
+                            $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，{clipSeconds:F1}s，" +
+                            $"文本={Summarize(TextPostProcessor.Clean(result.Text))}");
+                        continue;
+                    }
+
+                    var text = TextPostProcessor.Clean(result.Text);
+                    if (string.IsNullOrWhiteSpace(text) ||
+                        TextPostProcessor.LooksLikeHallucination(text, clipSeconds))
+                    {
+                        AppLog.Info($"预览丢弃疑似幻听：{text.Length} 字符，{clipSeconds:F1}s");
                         continue;
                     }
 
@@ -528,7 +511,7 @@ public sealed class RecordingController
                         AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
                     }
 
-                    // 已提交的 30 秒窗口文字质量比 tiny 高，接在前面一起显示
+                    // 已提交的 30 秒窗口文字是主模型算的，接在前面一起显示
                     var display = JoinPieces(CommittedText(), punctuated);
                     if (display.Length > 26)
                     {

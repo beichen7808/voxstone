@@ -86,6 +86,18 @@ jobs:
           path: ${{ github.workspace }}/publish-probe
           if-no-files-found: warn
 
+      # 只包含应用本身两个库的热更包：国内拉 150MB 的全量包经常断，迭代时只取这 1MB
+      - name: Upload hotfix (app dll only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxStone-hotfix
+          path: |
+            ${{ github.workspace }}/publish/VoxStone.App.dll
+            ${{ github.workspace }}/publish/VoxStone.App.pdb
+            ${{ github.workspace }}/publish/VoxStone.Core.dll
+            ${{ github.workspace }}/publish/VoxStone.Core.pdb
+          if-no-files-found: error
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
