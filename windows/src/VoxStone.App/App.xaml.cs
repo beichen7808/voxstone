@@ -315,6 +315,8 @@ public partial class App : Application
             {
                 await Whisper.LoadAsync(Settings.ModelName, Settings.Language).ConfigureAwait(false);
                 AppLog.Info($"模型预加载完成：{Settings.ModelName}");
+                // Vulkan 首次推理要编译着色器，先在这里付掉
+                await Whisper.WarmupAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
             {

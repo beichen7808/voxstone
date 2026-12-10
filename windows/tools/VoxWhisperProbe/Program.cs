@@ -42,6 +42,14 @@ modelsDir ??= Path.Combine(
     "models");
 
 WhisperService.ForceCpuBackend = forceCpu;
+if (forceCpu)
+{
+    Whisper.net.LibraryLoader.RuntimeOptions.RuntimeLibraryOrder =
+        new List<Whisper.net.LibraryLoader.RuntimeLibrary>
+        {
+            Whisper.net.LibraryLoader.RuntimeLibrary.Cpu,
+        };
+}
 
 byte[]? wav = null;
 var audioSeconds = 0.0;
@@ -79,19 +87,28 @@ foreach (var name in targets)
             continue;
         }
 
-        watch.Restart();
-        var raw = service.TranscribeAsync(wav).GetAwaiter().GetResult();
-        var decodeMs = watch.ElapsedMilliseconds;
+        // 同一段音频连跑两遍：第一次包含 Vulkan 着色器编译（很贵），
+        // 第二遍才是真正的稳态出字速度。
+        for (var pass = 1; pass <= 2; pass++)
+        {
+            watch.Restart();
+            var raw = service.TranscribeAsync(wav).GetAwaiter().GetResult();
+            var decodeMs = watch.ElapsedMilliseconds;
 
-        watch.Restart();
-        var text = PunctuationService.TryRestore(TextPostProcessor.Clean(raw));
-        var punctMs = watch.ElapsedMilliseconds;
+            var rtf = audioSeconds > 0 ? decodeMs / 1000.0 / audioSeconds : 0;
+            var clean = TextPostProcessor.Clean(raw);
+            Console.WriteLine(
+                $"RUN {name} pass={pass} audio={audioSeconds:F1}s decode={decodeMs}ms " +
+                $"chars={clean.Length} rtf={rtf:F2}x");
 
-        var rtf = audioSeconds > 0 ? decodeMs / 1000.0 / audioSeconds : 0;
-        Console.WriteLine(
-            $"RUN {name} audio={audioSeconds:F1}s decode={decodeMs}ms punct={punctMs}ms " +
-            $"chars={text.Length} rtf={rtf:F2}x");
-        Console.WriteLine($"TEXT {text}");
+            if (pass == 2)
+            {
+                watch.Restart();
+                var text = PunctuationService.TryRestore(clean);
+                Console.WriteLine($"PUNCT {name} {watch.ElapsedMilliseconds}ms");
+                Console.WriteLine($"TEXT {text}");
+            }
+        }
     }
     catch (Exception ex)
     {

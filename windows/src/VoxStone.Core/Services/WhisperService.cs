@@ -273,6 +273,31 @@ public sealed class WhisperService : IDisposable
         }
     }
 
+    /// <summary>
+    /// 预热一次转写：Vulkan 第一次跑某个模型要编译着色器，实测能吃掉好几秒。
+    /// 在启动阶段先跑 1 秒静音把它摊掉，用户第一次按热键就不会莫名卡住。
+    /// </summary>
+    public async Task WarmupAsync(CancellationToken cancellationToken = default)
+    {
+        if (_processor is null)
+        {
+            return;
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            // 1 秒静音：编码器照跑，解码器也会走一步，图里的节点基本都被编译一遍
+            await TranscribeAsync(WavWriter.FromPcm16(new byte[32000]), cancellationToken)
+                .ConfigureAwait(false);
+            AppLog.Info($"Whisper 预热完成：{watch.ElapsedMilliseconds} ms");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Whisper 预热失败：{ex.Message}");
+        }
+    }
+
     public Task<string> TranscribePcmAsync(byte[] pcm, CancellationToken cancellationToken = default)
     {
         if (pcm.Length == 0)
