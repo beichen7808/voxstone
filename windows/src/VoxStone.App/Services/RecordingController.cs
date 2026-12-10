@@ -158,6 +158,11 @@ public sealed class RecordingController
             var raw = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
             var text = TextPostProcessor.Clean(raw);
             AppLog.Info($"识别完成：原始 {raw.Length} 字符，清理后 {text.Length} 字符，耗时 {watch.ElapsedMilliseconds} ms");
+
+            // 中文 Whisper 经常不带标点，交给独立的标点模型补；模型缺失时原样返回
+            var punctWatch = Stopwatch.StartNew();
+            text = PunctuationService.TryRestore(text);
+            AppLog.Info($"标点补全：{text.Length} 字符，耗时 {punctWatch.ElapsedMilliseconds} ms");
             if (text.Length > 0)
             {
                 AppLog.Info($"识别文本：{Summarize(text)}");

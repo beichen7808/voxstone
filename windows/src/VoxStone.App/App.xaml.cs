@@ -133,6 +133,7 @@ public partial class App : Application
         CreateTrayIcon();
         RegisterHotkey();
         PreloadModel();
+        EnsurePunctuationModel();
 
         var silent = args.Arguments?.Contains("--silent", StringComparison.OrdinalIgnoreCase) == true;
         if (!silent || !Whisper.IsModelAvailable(Settings.ModelName))
@@ -319,6 +320,22 @@ public partial class App : Application
                 // 加载失败会在设置窗口显示状态，这里不打断启动。
                 AppLog.Error($"模型预加载失败：{Settings.ModelName}", ex);
             }
+        });
+    }
+
+    /// <summary>标点模型缺失时后台下载，不阻塞启动；失败则标点功能自动跳过。</summary>
+    private void EnsurePunctuationModel()
+    {
+        if (PunctuationService.IsModelAvailable())
+        {
+            AppLog.Info("标点模型已就绪");
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            var ok = await PunctuationService.EnsureModelAsync().ConfigureAwait(false);
+            AppLog.Info(ok ? "标点模型下载完成" : "标点模型下载失败，本次跳过标点");
         });
     }
 
