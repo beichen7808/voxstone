@@ -31,6 +31,12 @@ public sealed partial class OverlayWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
     public OverlayWindow()
     {
         InitializeComponent();
@@ -50,8 +56,14 @@ public sealed partial class OverlayWindow : Window
         // 尺寸按系统缩放换算成物理像素，否则 125% / 150% 缩放下会被裁掉。
         var hwnd = WindowNative.GetWindowHandle(this);
         var scale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new SizeInt32((int)(440 * scale), (int)Math.Round(64 * scale)));
+        var width = (int)(440 * scale);
+        var height = (int)Math.Round(64 * scale);
+        AppWindow.Resize(new SizeInt32(width, height));
         SystemBackdrop = new DesktopAcrylicBackdrop();
+
+        // 把窗口本身裁成胶囊：否则圆角外面那圈磨砂背景会露出白边
+        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
+        SetWindowRgn(hwnd, region, true);
 
         var extendedStyle = Win32.GetWindowLongPtrW(hwnd, Win32.GWL_EXSTYLE).ToInt64();
         Win32.SetWindowLongPtrW(

@@ -54,10 +54,11 @@ public static partial class TextPostProcessor
     }
 
     /// <summary>
-    /// 判断一段识别结果是否属于幻听：整条命中固定句、全是同一个字符、或短句连续重复。
-    /// 只用于实时预览等对准确度要求低的场景，整段结果仍以模型输出为准。
+    /// 判断一段识别结果是否属于幻听：整条命中固定句、全是同一个字符、短句连续重复、
+    /// 或语速明显超过正常口述（模型在静音里编出来的整段）。
+    /// 只用于实时预览等场景，整段结果仍以模型输出为准。
     /// </summary>
-    public static bool LooksLikeHallucination(string? text)
+    public static bool LooksLikeHallucination(string? text, double speechSeconds = 0)
     {
         var value = text?.Trim();
         if (string.IsNullOrEmpty(value))
@@ -73,7 +74,40 @@ public static partial class TextPostProcessor
             }
         }
 
-        if (value.Length >= 2 && value.Distinct().Count() == 1)
+        // Whisper 的固定模板（与 Mac 版保持同一份）
+        if (KnownHallucination().IsMatch(value))
+        {
+            return true;
+        }
+
+        var compact = new string(value.Where(c => char.IsLetterOrDigit(c)).ToArray());
+        if (compact.Length >= 4)
+        {
+            if (compact.Distinct().Count() == 1)
+            {
+                return true;
+            }
+
+            // 同一个字连续 3 次以上
+            var run = 1;
+            for (var i = 1; i < compact.Length; i++)
+            {
+                run = compact[i] == compact[i - 1] ? run + 1 : 1;
+                if (run >= 3)
+                {
+                    return true;
+                }
+            }
+        }
+
+        // 语速上限：正常中文口述每秒约 4~6 字，远超这个密度基本是模型在编
+        if (speechSeconds > 0 && compact.Length > (int)(speechSeconds * 12) + 12)
+        {
+            return true;
+        }
+
+        // 不到 1 秒的音频只识别出一个字，多半是环境噪音
+        if (speechSeconds > 0 && compact.Length <= 1 && speechSeconds < 1.0)
         {
             return true;
         }
@@ -91,6 +125,12 @@ public static partial class TextPostProcessor
 
         return false;
     }
+
+    /// <summary>Whisper 的固定模板，命中任意一处即视为幻听。</summary>
+    [GeneratedRegex(
+        @"请不吝点赞|明镜与点点栏目|字幕由\s*amara|amara\.org|thank you for watching|thanks for watching|subscribe to|ご視聴|チャンネル登録|ありがとうございました|以下是普通话|字幕由.{0,4}提供",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex KnownHallucination();
 
     [GeneratedRegex(@"^\s*[\[\(【（][^\]\)】）]{0,30}[\]\)】）]\s*$", RegexOptions.Multiline)]
     private static partial Regex BracketOnlyLine();

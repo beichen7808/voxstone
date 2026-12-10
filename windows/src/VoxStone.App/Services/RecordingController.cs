@@ -256,12 +256,21 @@ public sealed class RecordingController
                     continue;
                 }
 
+                // 剪掉首尾静音：说话中间的停顿会被 tiny 当成“有内容的空白”，从而编出整句
+                var speech = AudioPreprocessor.TrimSilence(pcm);
+                var speechSeconds = speech.Length / 32000.0;
+                if (speechSeconds < 0.4)
+                {
+                    AppLog.Info($"预览跳过：有效语音过短 {speechSeconds:F1}s");
+                    continue;
+                }
+
                 try
                 {
                     // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
                     var previewWatch = Stopwatch.StartNew();
                     var result = await preview
-                        .TranscribeDetailedAsync(WavWriter.FromPcm16(pcm))
+                        .TranscribeDetailedAsync(WavWriter.FromPcm16(speech))
                         .ConfigureAwait(false);
                     var raw = result.Text;
                     if (previewWatch.ElapsedMilliseconds > 900)
@@ -286,14 +295,22 @@ public sealed class RecordingController
                     {
                         AppLog.Info("预览结果为空，跳过");
                     }
-                    else if (TextPostProcessor.LooksLikeHallucination(text))
+                    else if (TextPostProcessor.LooksLikeHallucination(text, speechSeconds))
                     {
                         AppLog.Info($"预览结果疑似幻听，已丢弃：{Summarize(text)}");
                     }
                     else
                     {
-                        AppLog.Info($"预览文本：{Summarize(text)}");
-                        PartialText?.Invoke(text);
+                        // 预览也补标点，让胶囊和最终上屏看起来一致
+                        var punctWatch = Stopwatch.StartNew();
+                        var punctuated = PunctuationService.TryRestore(text);
+                        if (punctWatch.ElapsedMilliseconds > 150)
+                        {
+                            AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
+                        }
+
+                        AppLog.Info($"预览文本：{Summarize(punctuated)}");
+                        PartialText?.Invoke(punctuated);
                     }
                 }
                 catch (Exception ex)

@@ -194,10 +194,21 @@ public sealed class WhisperService : IDisposable
                 var factory = WhisperFactory.FromPath(path);
                 try
                 {
-                    var processor = factory.CreateBuilder()
+                    var builder = factory.CreateBuilder()
                         .WithLanguage(languageToUse)
                         .WithThreads(threads)
-                        .Build();
+                        // 关闭温度回退：回退容易在静音段进入“复读/编造”的死循环
+                        .WithTemperature(0)
+                        .WithTemperatureInc(0f)
+                        .WithNoSpeechThreshold(0.6f);
+
+                    if (languageToUse.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 提示词能明显减少繁体输出；个别静音段会把它整句吐出来，已在幻听过滤里处理
+                        builder = builder.WithPrompt("以下是普通话的句子。");
+                    }
+
+                    var processor = builder.Build();
 
                     _factory = factory;
                     _processor = processor;
