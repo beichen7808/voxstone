@@ -27,12 +27,40 @@ public sealed partial class OverlayWindow : Window
     private DispatcherTimer? _hideTimer;
     private float _level;
     private int _diagnosticCaptures;
+    private int _framePixelLogs;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr hdc, int x, int y);
 
     public OverlayWindow()
     {
@@ -123,6 +151,7 @@ public sealed partial class OverlayWindow : Window
             $"缩放 {scale:F2}，胶囊 {Pill.ActualWidth:F0}x{Pill.ActualHeight:F0}，" +
             $"文字 {Label.ActualWidth:F0}x{Label.ActualHeight:F0}");
         _ = CaptureForDiagnosticsAsync();
+        LogFramePixels();
     }
 
     public void ShowMessage(string message)
@@ -233,6 +262,94 @@ public sealed partial class OverlayWindow : Window
     {
         PositionBottomCenter();
         AppWindow.Show(false);
+        ApplyCapsuleRegion();
+    }
+
+    /// <summary>
+    /// 把窗口裁成真正的胶囊：WinUI 3 的窗口外框（不可见的缩放边）在 125% 缩放下
+    /// 会露出一圈浅色磨砂，看着就是“整圈白框”。裁掉外框后只剩胶囊本身。
+    /// 目录里放 noregion.flag 可以关闭裁切（兜底排查用）。
+    /// </summary>
+    private void ApplyCapsuleRegion()
+    {
+        if (File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "noregion.flag")))
+        {
+            return;
+        }
+
+        var hwnd = WindowNative.GetWindowHandle(this);
+        if (!GetWindowRect(hwnd, out var rect))
+        {
+            AppLog.Warn("胶囊裁切跳过：GetWindowRect 失败");
+            return;
+        }
+
+        var width = rect.Right - rect.Left;
+        var height = rect.Bottom - rect.Top;
+        if (width < 100 || height < 24)
+        {
+            AppLog.Warn($"胶囊裁切跳过：窗口 {width}x{height}");
+            return;
+        }
+
+        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
+        if (region == IntPtr.Zero || SetWindowRgn(hwnd, region, true) == 0)
+        {
+            AppLog.Warn($"胶囊裁切失败：{width}x{height}");
+            return;
+        }
+
+        AppLog.Info($"胶囊裁切：{width}x{height}，圆角 {height}");
+    }
+
+    /// <summary>把窗口四个位置的屏幕像素记到日志，用来确认那圈白框有没有真的消失。</summary>
+    private void LogFramePixels()
+    {
+        if (_framePixelLogs >= 2)
+        {
+            return;
+        }
+
+        var hwnd = WindowNative.GetWindowHandle(this);
+        if (!GetWindowRect(hwnd, out var rect))
+        {
+            return;
+        }
+
+        var hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            var middleX = (rect.Left + rect.Right) / 2;
+            var middleY = (rect.Top + rect.Bottom) / 2;
+            var samples = new (string Name, int X, int Y)[]
+            {
+                ("左上", rect.Left + 1, rect.Top + 1),
+                ("上边", middleX, rect.Top + 1),
+                ("中心", middleX, middleY),
+                ("左边", rect.Left + 1, middleY),
+            };
+
+            var parts = samples.Select(sample =>
+            {
+                var pixel = GetPixel(hdc, sample.X, sample.Y);
+                var red = (int)(pixel & 0xFF);
+                var green = (int)((pixel >> 8) & 0xFF);
+                var blue = (int)((pixel >> 16) & 0xFF);
+                return $"{sample.Name}=({red},{green},{blue})";
+            });
+
+            _framePixelLogs++;
+            AppLog.Info("窗口像素：" + string.Join("，", parts));
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, hdc);
+        }
     }
 
     private void PositionBottomCenter()

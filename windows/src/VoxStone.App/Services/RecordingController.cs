@@ -248,41 +248,52 @@ public sealed class RecordingController
                     continue;
                 }
 
-                var rms = Rms(pcm);
-                if (rms < 0.0015f)
+                // 只把“确实有声音”的区间喂给 tiny：说话中间停两三秒时，
+                // 纯静音片段会被模型当成空白内容去编句子，这就是停顿后冒字的来源。
+                var segments = AudioPreprocessor.SpeechSegments(pcm);
+                if (segments.Count == 0)
                 {
-                    // 几乎没人说话，直接跳过：tiny 模型在纯噪声里最容易“造句”
-                    AppLog.Info($"预览跳过：音量过低 {rms:F4}");
-                    continue;
-                }
-
-                // 剪掉首尾静音：说话中间的停顿会被 tiny 当成“有内容的空白”，从而编出整句
-                var speech = AudioPreprocessor.TrimSilence(pcm);
-                var speechSeconds = speech.Length / 32000.0;
-                if (speechSeconds < 0.4)
-                {
-                    AppLog.Info($"预览跳过：有效语音过短 {speechSeconds:F1}s");
+                    AppLog.Info("预览跳过：没有检测到语音区间");
                     continue;
                 }
 
                 try
                 {
-                    // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
                     var previewWatch = Stopwatch.StartNew();
-                    var result = await preview
-                        .TranscribeDetailedAsync(WavWriter.FromPcm16(speech))
-                        .ConfigureAwait(false);
-                    var raw = result.Text;
-                    if (previewWatch.ElapsedMilliseconds > 900)
+                    var previewBuilder = new System.Text.StringBuilder();
+                    var decoded = 0;
+                    foreach (var segment in segments)
                     {
-                        AppLog.Info($"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms");
+                        var segmentSeconds = segment.Length / 32000.0;
+                        // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
+                        var result = await preview
+                            .TranscribeDetailedAsync(WavWriter.FromPcm16(segment))
+                            .ConfigureAwait(false);
+                        decoded++;
+
+                        if (result.NoSpeechProbability >= 0.6f)
+                        {
+                            AppLog.Info(
+                                $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，{segmentSeconds:F1}s，" +
+                                $"文本={Summarize(TextPostProcessor.Clean(result.Text))}");
+                            continue;
+                        }
+
+                        var piece = TextPostProcessor.Clean(result.Text);
+                        if (string.IsNullOrWhiteSpace(piece) ||
+                            TextPostProcessor.LooksLikeHallucination(piece, segmentSeconds))
+                        {
+                            AppLog.Info($"预览丢弃疑似幻听：{piece.Length} 字符，{segmentSeconds:F1}s");
+                            continue;
+                        }
+
+                        previewBuilder.Append(piece);
                     }
 
-                    if (result.NoSpeechProbability >= 0.6f)
+                    if (previewWatch.ElapsedMilliseconds > 900)
                     {
                         AppLog.Info(
-                            $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，文本={Summarize(TextPostProcessor.Clean(raw))}");
-                        continue;
+                            $"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms，{segments.Count} 段");
                     }
 
                     if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
@@ -290,28 +301,23 @@ public sealed class RecordingController
                         break;
                     }
 
-                    var text = TextPostProcessor.Clean(raw);
-                    if (string.IsNullOrWhiteSpace(text))
+                    var text = previewBuilder.ToString().Trim();
+                    if (text.Length == 0)
                     {
-                        AppLog.Info("预览结果为空，跳过");
+                        AppLog.Info($"预览结果为空，跳过（{segments.Count} 段）");
+                        continue;
                     }
-                    else if (TextPostProcessor.LooksLikeHallucination(text, speechSeconds))
-                    {
-                        AppLog.Info($"预览结果疑似幻听，已丢弃：{Summarize(text)}");
-                    }
-                    else
-                    {
-                        // 预览也补标点，让胶囊和最终上屏看起来一致
-                        var punctWatch = Stopwatch.StartNew();
-                        var punctuated = PunctuationService.TryRestore(text);
-                        if (punctWatch.ElapsedMilliseconds > 150)
-                        {
-                            AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
-                        }
 
-                        AppLog.Info($"预览文本：{Summarize(punctuated)}");
-                        PartialText?.Invoke(punctuated);
+                    // 预览也补标点，让胶囊和最终上屏看起来一致
+                    var punctWatch = Stopwatch.StartNew();
+                    var punctuated = PunctuationService.TryRestore(text);
+                    if (punctWatch.ElapsedMilliseconds > 150)
+                    {
+                        AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
                     }
+
+                    AppLog.Info($"预览文本：{Summarize(punctuated)}");
+                    PartialText?.Invoke(punctuated);
                 }
                 catch (Exception ex)
                 {
@@ -390,23 +396,4 @@ public sealed class RecordingController
     /// <summary>日志里只保留前若干字符，避免整段正文写进日志。</summary>
     private static string Summarize(string text, int limit = 40) =>
         text.Length <= limit ? text : text[..limit] + "…";
-
-    /// <summary>PCM16 音量均方根（0~1），用于判断这段音频到底有没有人说话。</summary>
-    private static float Rms(byte[] pcm)
-    {
-        var samples = pcm.Length / 2;
-        if (samples == 0)
-        {
-            return 0;
-        }
-
-        long sum = 0;
-        for (var i = 0; i + 1 < pcm.Length; i += 2)
-        {
-            var sample = (short)(pcm[i] | (pcm[i + 1] << 8));
-            sum += (long)sample * sample;
-        }
-
-        return (float)Math.Sqrt(sum / (double)samples) / 32768f;
-    }
 }

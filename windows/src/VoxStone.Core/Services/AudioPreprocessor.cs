@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace VoxStone.Core.Services;
 
 /// <summary>
@@ -54,6 +56,91 @@ public static class AudioPreprocessor
         var end = Math.Min(frames, last + 11) * frameBytes;
         var result = new byte[end - start];
         Buffer.BlockCopy(pcm, start, result, 0, result.Length);
+        return result;
+    }
+
+    /// <summary>
+    /// 按音量把音频切成若干段“确实有声音”的区间，段内停顿不足 300ms 的会合并。
+    /// 预览识别只喂这些区间，说话中间的长停顿就不会被 tiny 模型编成句子。
+    /// </summary>
+    public static List<byte[]> SpeechSegments(
+        byte[] pcm,
+        int sampleRate = 16000,
+        float threshold = 0.012f,
+        int frameMs = 20,
+        int minSpeechMs = 300,
+        int padMs = 150,
+        int mergeGapMs = 300,
+        int maxSegments = 3)
+    {
+        var frameSamples = sampleRate * frameMs / 1000;
+        var frameBytes = frameSamples * 2;
+        var frames = pcm.Length / frameBytes;
+        if (frames == 0)
+        {
+            return new List<byte[]>();
+        }
+
+        var speech = new bool[frames];
+        for (var frame = 0; frame < frames; frame++)
+        {
+            var offset = frame * frameBytes;
+            double sum = 0;
+            for (var i = 0; i < frameSamples; i++)
+            {
+                var sample = (short)(pcm[offset + i * 2] | (pcm[offset + i * 2 + 1] << 8));
+                sum += (double)sample * sample;
+            }
+
+            speech[frame] = Math.Sqrt(sum / frameSamples) / 32768.0 >= threshold;
+        }
+
+        var pad = Math.Max(0, padMs / frameMs);
+        var mergeGap = Math.Max(0, mergeGapMs / frameMs);
+        var ranges = new List<(int Start, int End)>();
+        var index = 0;
+        while (index < frames)
+        {
+            if (!speech[index])
+            {
+                index++;
+                continue;
+            }
+
+            var start = Math.Max(0, index - pad);
+            var end = index;
+            while (end + 1 < frames && speech[end + 1])
+            {
+                end++;
+            }
+
+            end = Math.Min(frames - 1, end + pad);
+            if (ranges.Count > 0 && start - ranges[^1].End <= mergeGap)
+            {
+                ranges[^1] = (ranges[^1].Start, end);
+            }
+            else
+            {
+                ranges.Add((start, end));
+            }
+
+            index = end + 1;
+        }
+
+        var minFrames = Math.Max(1, minSpeechMs / frameMs);
+        var result = ranges
+            .Where(r => r.End - r.Start + 1 >= minFrames)
+            .TakeLast(Math.Max(1, maxSegments))
+            .Select(r =>
+            {
+                var from = r.Start * frameBytes;
+                var length = (r.End - r.Start + 1) * frameBytes;
+                var buffer = new byte[length];
+                Buffer.BlockCopy(pcm, from, buffer, 0, length);
+                return buffer;
+            })
+            .ToList();
+
         return result;
     }
 }
