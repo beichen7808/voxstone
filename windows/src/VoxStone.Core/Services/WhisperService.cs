@@ -235,9 +235,21 @@ public sealed class WhisperService : IDisposable
 
     public async Task<string> TranscribeAsync(byte[] wav, CancellationToken cancellationToken = default)
     {
+        var result = await TranscribeDetailedAsync(wav, cancellationToken).ConfigureAwait(false);
+        return result.Text;
+    }
+
+    /// <summary>
+    /// 转写并返回置信度：NoSpeechProbability 表示这段音频“没有人说话”的概率，
+    /// 用来过滤静音段里的幻听（例如“谢谢观看”“请订阅频道”）。
+    /// </summary>
+    public async Task<TranscriptionResult> TranscribeDetailedAsync(
+        byte[] wav,
+        CancellationToken cancellationToken = default)
+    {
         if (wav.Length == 0)
         {
-            return string.Empty;
+            return new TranscriptionResult(string.Empty, 1f, 0f);
         }
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -249,6 +261,8 @@ public sealed class WhisperService : IDisposable
             {
                 var builder = new StringBuilder();
                 var segments = 0;
+                var noSpeech = 0f;
+                var probability = 1f;
                 AppLog.Info($"Whisper 原生转写开始：{wav.Length} 字节，模型={_loadedPath}");
                 await using var stream = new MemoryStream(wav, writable: false);
 
@@ -259,10 +273,14 @@ public sealed class WhisperService : IDisposable
                     cancellationToken.ThrowIfCancellationRequested();
                     builder.Append(segment.Text);
                     segments++;
+                    noSpeech = Math.Max(noSpeech, segment.NoSpeechProbability);
+                    probability = Math.Min(probability, segment.Probability);
                 }
 
-                AppLog.Info($"Whisper 原生转写完成：{segments} 段，{builder.Length} 字符");
-                return builder.ToString();
+                AppLog.Info(
+                    $"Whisper 原生转写完成：{segments} 段，{builder.Length} 字符，" +
+                    $"无语音概率={noSpeech:F2}，置信度={probability:F2}");
+                return new TranscriptionResult(builder.ToString(), noSpeech, probability);
             }, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -270,6 +288,8 @@ public sealed class WhisperService : IDisposable
             _gate.Release();
         }
     }
+
+    public readonly record struct TranscriptionResult(string Text, float NoSpeechProbability, float Probability);
 
     public void Unload()
     {

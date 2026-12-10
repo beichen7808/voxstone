@@ -1,9 +1,11 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using System.Runtime.InteropServices;
 using VoxStone.Core.Native;
 using VoxStone.Core.Services;
 using Windows.Graphics;
@@ -26,6 +28,9 @@ public sealed partial class OverlayWindow : Window
     private float _level;
     private int _diagnosticCaptures;
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
     public OverlayWindow()
     {
         InitializeComponent();
@@ -40,10 +45,14 @@ public sealed partial class OverlayWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        // 窗口固定成一个略大的透明画布，内容居中，录音过程中不改尺寸。
-        AppWindow.Resize(new SizeInt32(520, 140));
 
+        // 窗口就是胶囊本身：整块窗口铺磨砂背景，避免胶囊外面露出一圈白的。
+        // 尺寸按系统缩放换算成物理像素，否则 125% / 150% 缩放下会被裁掉。
         var hwnd = WindowNative.GetWindowHandle(this);
+        var scale = GetDpiForWindow(hwnd) / 96.0;
+        AppWindow.Resize(new SizeInt32((int)(440 * scale), (int)Math.Round(64 * scale)));
+        SystemBackdrop = new DesktopAcrylicBackdrop();
+
         var extendedStyle = Win32.GetWindowLongPtrW(hwnd, Win32.GWL_EXSTYLE).ToInt64();
         Win32.SetWindowLongPtrW(
             hwnd,

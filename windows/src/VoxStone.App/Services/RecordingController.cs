@@ -243,14 +243,32 @@ public sealed class RecordingController
                     continue;
                 }
 
+                var rms = Rms(pcm);
+                if (rms < 0.0015f)
+                {
+                    // 几乎没人说话，直接跳过：tiny 模型在纯噪声里最容易“造句”
+                    AppLog.Info($"预览跳过：音量过低 {rms:F4}");
+                    continue;
+                }
+
                 try
                 {
                     // 预览使用独立的小模型上下文；即使解码未结束，也不会影响整段转写
                     var previewWatch = Stopwatch.StartNew();
-                    var raw = await preview.TranscribePcmAsync(pcm).ConfigureAwait(false);
+                    var result = await preview
+                        .TranscribeDetailedAsync(WavWriter.FromPcm16(pcm))
+                        .ConfigureAwait(false);
+                    var raw = result.Text;
                     if (previewWatch.ElapsedMilliseconds > 900)
                     {
                         AppLog.Info($"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms");
+                    }
+
+                    if (result.NoSpeechProbability >= 0.6f)
+                    {
+                        AppLog.Info(
+                            $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，文本={Summarize(TextPostProcessor.Clean(raw))}");
+                        continue;
                     }
 
                     if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
@@ -350,4 +368,23 @@ public sealed class RecordingController
     /// <summary>日志里只保留前若干字符，避免整段正文写进日志。</summary>
     private static string Summarize(string text, int limit = 40) =>
         text.Length <= limit ? text : text[..limit] + "…";
+
+    /// <summary>PCM16 音量均方根（0~1），用于判断这段音频到底有没有人说话。</summary>
+    private static float Rms(byte[] pcm)
+    {
+        var samples = pcm.Length / 2;
+        if (samples == 0)
+        {
+            return 0;
+        }
+
+        long sum = 0;
+        for (var i = 0; i + 1 < pcm.Length; i += 2)
+        {
+            var sample = (short)(pcm[i] | (pcm[i + 1] << 8));
+            sum += (long)sample * sample;
+        }
+
+        return (float)Math.Sqrt(sum / (double)samples) / 32768f;
+    }
 }
