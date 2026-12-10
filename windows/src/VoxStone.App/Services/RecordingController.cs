@@ -27,6 +27,17 @@ public sealed class RecordingController
     private CancellationTokenSource? _previewCts;
     private Task? _previewTask;
 
+    // 16 kHz / 16-bit / 单声道：1 秒 = 32000 字节；Whisper 内部窗口固定 30 秒
+    private const int BytesPerSecond = 32000;
+    private const int WindowBytes = BytesPerSecond * 30;
+
+    /// <summary>录音过程中已经识别并落定的文字（按 30 秒窗口滚动提交）。</summary>
+    private readonly System.Text.StringBuilder _committedText = new();
+    private readonly object _commitSync = new();
+    private int _committedBytes;
+    private CancellationTokenSource? _commitCts;
+    private Task? _commitTask;
+
     public RecordingController(
         AudioCaptureService audio,
         WhisperService whisper,
@@ -103,9 +114,12 @@ public sealed class RecordingController
         {
             _targetWindow = Win32.GetForegroundWindow();
             AppLog.Info($"开始录音：设备={_settings.InputDeviceNumber}，目标窗口=0x{_targetWindow.ToInt64():X}");
+            _committedText.Clear();
+            _committedBytes = 0;
             _audio.Start(_settings.InputDeviceNumber);
             SetState(RecordingState.Recording);
             StartPreview();
+            StartCommitPipeline();
             AppLog.Info("录音已开始");
         }
         catch (Exception ex)
@@ -120,6 +134,8 @@ public sealed class RecordingController
     {
         SetState(RecordingState.Transcribing);
         await StopPreviewAsync().ConfigureAwait(true);
+        // 先收掉流式提交线程，再取尾巴，避免两边同时改动已提交进度
+        await StopCommitPipelineAsync().ConfigureAwait(true);
 
         byte[] wav;
         try
@@ -154,8 +170,35 @@ public sealed class RecordingController
             }
 
             var watch = Stopwatch.StartNew();
-            AppLog.Info($"开始整段识别：{wav.Length} 字节，模型={_settings.ModelName}");
-            var raw = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
+            const int wavHeaderBytes = 44;
+            SnapshotCommitted(out var committed, out var committedBytes);
+            var pcmStart = wavHeaderBytes + committedBytes;
+            var tailLength = Math.Max(0, wav.Length - pcmStart);
+            var whole = committed.Length == 0 && committedBytes == 0;
+            var committedSeconds = committedBytes / BytesPerSecond;
+
+            string tail;
+            if (whole)
+            {
+                AppLog.Info($"开始整段识别：{wav.Length} 字节，模型={_settings.ModelName}");
+                tail = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
+            }
+            else if (tailLength >= BytesPerSecond / 4)
+            {
+                var tailPcm = new byte[tailLength];
+                Buffer.BlockCopy(wav, pcmStart, tailPcm, 0, tailLength);
+                AppLog.Info(
+                    $"开始识别尾巴：{tailLength} 字节，已提交 {committedSeconds} 秒，" +
+                    $"模型={_settings.ModelName}");
+                tail = await _whisper.TranscribeAsync(WavWriter.FromPcm16(tailPcm)).ConfigureAwait(true);
+            }
+            else
+            {
+                AppLog.Info($"没有尾巴需要识别，已提交 {committedSeconds} 秒");
+                tail = string.Empty;
+            }
+
+            var raw = JoinPieces(committed, TextPostProcessor.Clean(tail));
             var text = TextPostProcessor.Clean(raw);
             AppLog.Info($"识别完成：原始 {raw.Length} 字符，清理后 {text.Length} 字符，耗时 {watch.ElapsedMilliseconds} ms");
 
@@ -220,6 +263,167 @@ public sealed class RecordingController
     }
 
     /// <summary>
+    /// 高精度档最痛的是松手后要等整段算完。Whisper 本来就把音频按 30 秒窗口切，
+    /// 所以录制中一旦攒够 30 秒就先提交给主模型算掉，松手时只剩最后不到 30 秒的尾巴。
+    /// 总计算量不变，等待被摊到了说话的过程中。
+    /// </summary>
+    private void StartCommitPipeline()
+    {
+        _commitCts = new CancellationTokenSource();
+        var token = _commitCts.Token;
+        _commitTask = Task.Run(() => CommitLoopAsync(token), token);
+    }
+
+    private async Task CommitLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(400, cancellationToken).ConfigureAwait(false);
+
+                if (State != RecordingState.Recording)
+                {
+                    break;
+                }
+
+                if (_audio.RecordedBytes - _committedBytes < WindowBytes)
+                {
+                    continue;
+                }
+
+                // 模型还没就绪（刚切模型 / 刚启动）时跳过，停止时统一加载
+                if (!_whisper.IsModelLoadedFor(_settings.ModelName))
+                {
+                    continue;
+                }
+
+                var offset = _committedBytes;
+                var chunk = _audio.GetPcmFrom(offset, WindowBytes);
+                if (chunk.Length < WindowBytes)
+                {
+                    continue;
+                }
+
+                // 切在音量最低处，避免把一句话劈成两半
+                var cut = AudioPreprocessor.QuietCutLength(chunk, 0, WindowBytes);
+                if (cut < chunk.Length)
+                {
+                    chunk = chunk[..cut];
+                }
+
+                var watch = Stopwatch.StartNew();
+                var result = await _whisper
+                    .TranscribeDetailedAsync(WavWriter.FromPcm16(chunk), cancellationToken)
+                    .ConfigureAwait(false);
+
+                var piece = TextPostProcessor.Clean(result.Text);
+                if (string.IsNullOrWhiteSpace(piece))
+                {
+                    AppLog.Info($"流式提交为空，跳过 {chunk.Length / (double)BytesPerSecond:F1} 秒");
+                }
+                else
+                {
+                    AppLog.Info(
+                        $"流式提交：{piece.Length} 字符，{chunk.Length / (double)BytesPerSecond:F1} 秒，耗时 {watch.ElapsedMilliseconds} ms，" +
+                        $"已提交 {(offset + chunk.Length) / (double)BytesPerSecond:F0} 秒");
+                }
+
+                // 文字和进度必须在同一把锁里一起更新，否则停止时可能读到
+                // “文字已追加、进度还没推进”的中间态，尾巴会把这段话重复识别一遍。
+                lock (_commitSync)
+                {
+                    if (!string.IsNullOrWhiteSpace(piece))
+                    {
+                        _committedText.Append(piece);
+                    }
+
+                    _committedBytes = offset + chunk.Length;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止。
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"流式提交失败：{ex.Message}");
+        }
+    }
+
+    private async Task StopCommitPipelineAsync()
+    {
+        var cts = _commitCts;
+        var task = _commitTask;
+        _commitCts = null;
+        _commitTask = null;
+
+        if (cts is null)
+        {
+            return;
+        }
+
+        cts.Cancel();
+
+        if (task is not null)
+        {
+            try
+            {
+                // 正在算的那 30 秒窗口最多等 2.5 秒；超时就让尾巴重新算这一段，
+                // 用户不用为了一个已经不要的结果再等九秒。
+                await task.WaitAsync(TimeSpan.FromMilliseconds(2500)).ConfigureAwait(true);
+            }
+            catch
+            {
+                // 被取消或超时都继续往下走。
+            }
+
+            _ = task.ContinueWith(_ => cts.Dispose(), TaskScheduler.Default);
+            return;
+        }
+
+        cts.Dispose();
+    }
+
+    /// <summary>拼接两段识别结果：英文之间补空格，中文直接连。</summary>
+    private static string JoinPieces(string head, string tail)
+    {
+        if (head.Length == 0)
+        {
+            return tail;
+        }
+
+        if (tail.Length == 0)
+        {
+            return head;
+        }
+
+        var last = head[^1];
+        var first = tail[0];
+        var needSpace = last < 128 && char.IsLetterOrDigit(last) && first < 128 && char.IsLetterOrDigit(first);
+        return needSpace ? head + " " + tail : head + tail;
+    }
+
+    private string CommittedText()
+    {
+        lock (_commitSync)
+        {
+            return _committedText.ToString();
+        }
+    }
+
+    /// <summary>一次性读出已提交文字和已提交字节数，两者必须来自同一个状态。</summary>
+    private void SnapshotCommitted(out string text, out int bytes)
+    {
+        lock (_commitSync)
+        {
+            text = _committedText.ToString();
+            bytes = _committedBytes;
+        }
+    }
+
+    /// <summary>
     /// 录音中每隔一段时间取最近几秒音频做一次增量识别，结果只用于悬浮条预览；
     /// 松手后仍以整段转写结果为准。
     /// </summary>
@@ -242,7 +446,15 @@ public sealed class RecordingController
                     continue;
                 }
 
-                var pcm = _audio.GetRecentPcm(8);
+                // 已经流式提交过的部分不再重复预览，只看还没算过的那一截，
+                // 否则胶囊里会把刚才说过的话重复显示一遍。
+                var pcm = _audio.GetPcmFrom(_committedBytes);
+                var maxPreview = BytesPerSecond * 8;
+                if (pcm.Length > maxPreview)
+                {
+                    pcm = pcm[^maxPreview..];
+                }
+
                 if (pcm.Length < 16000 * 2)
                 {
                     continue;
@@ -316,8 +528,15 @@ public sealed class RecordingController
                         AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
                     }
 
-                    AppLog.Info($"预览文本：{Summarize(punctuated)}");
-                    PartialText?.Invoke(punctuated);
+                    // 已提交的 30 秒窗口文字质量比 tiny 高，接在前面一起显示
+                    var display = JoinPieces(CommittedText(), punctuated);
+                    if (display.Length > 26)
+                    {
+                        display = "…" + display[^26..];
+                    }
+
+                    AppLog.Info($"预览文本：{Summarize(display)}");
+                    PartialText?.Invoke(display);
                 }
                 catch (Exception ex)
                 {

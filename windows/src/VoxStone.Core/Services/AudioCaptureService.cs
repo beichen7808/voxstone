@@ -134,6 +134,45 @@ public sealed class AudioCaptureService : IDisposable
         _stopped?.TrySetResult(true);
     }
 
+    /// <summary>已经录到的 PCM 字节数（不含 WAV 头）。</summary>
+    public int RecordedBytes
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return (int)(_pcm?.Length ?? 0);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 取从 offset 开始的一段 PCM，用于把长录音按 30 秒窗口切给主模型。
+    /// maxBytes 传 0 表示取到当前录音末尾。
+    /// </summary>
+    public byte[] GetPcmFrom(int offset, int maxBytes = 0)
+    {
+        lock (_sync)
+        {
+            if (_pcm is null || _pcm.Length <= 0 || offset < 0 || offset >= _pcm.Length)
+            {
+                return Array.Empty<byte>();
+            }
+
+            var available = (int)_pcm.Length - offset;
+            var length = maxBytes <= 0 ? available : Math.Min(maxBytes, available);
+            if (length <= 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            var buffer = new byte[length];
+            // 不能动 _pcm.Position：写入线程一直用 Position 追加数据
+            Buffer.BlockCopy(_pcm.GetBuffer(), offset, buffer, 0, length);
+            return buffer;
+        }
+    }
+
     /// <summary>获取最近 seconds 秒的 PCM 数据副本，用于录音中的实时预览。</summary>
     public byte[] GetRecentPcm(int seconds)
     {

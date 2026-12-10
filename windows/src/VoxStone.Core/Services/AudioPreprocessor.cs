@@ -60,6 +60,46 @@ public static class AudioPreprocessor
     }
 
     /// <summary>
+    /// 在 [start+length-searchBytes, start+length] 里找音量最低的一帧，返回从 start 起算的切点长度。
+    /// 长录音按 30 秒切窗时用它在停顿处下刀，避免把一句话劈成两半。
+    /// </summary>
+    public static int QuietCutLength(
+        byte[] pcm,
+        int start,
+        int length,
+        int sampleRate = 16000,
+        int frameMs = 20,
+        int searchMs = 1000)
+    {
+        var frameSamples = sampleRate * frameMs / 1000;
+        var frameBytes = frameSamples * 2;
+        var end = Math.Min(start + length, pcm.Length);
+        var searchBytes = Math.Min(length, Math.Max(frameBytes, searchMs * sampleRate * 2 / 1000));
+        var searchStart = Math.Max(start, end - searchBytes);
+
+        var bestEnd = end;
+        var bestRms = double.MaxValue;
+        for (var offset = searchStart; offset + frameBytes <= end; offset += frameBytes)
+        {
+            double sum = 0;
+            for (var i = 0; i < frameSamples; i++)
+            {
+                var sample = (short)(pcm[offset + i * 2] | (pcm[offset + i * 2 + 1] << 8));
+                sum += (double)sample * sample;
+            }
+
+            var rms = Math.Sqrt(sum / frameSamples) / 32768.0;
+            if (rms < bestRms)
+            {
+                bestRms = rms;
+                bestEnd = offset;
+            }
+        }
+
+        return Math.Max(frameBytes, bestEnd - start);
+    }
+
+    /// <summary>
     /// 按音量把音频切成若干段“确实有声音”的区间，段内停顿不足 300ms 的会合并。
     /// 预览识别只喂这些区间，说话中间的长停顿就不会被 tiny 模型编成句子。
     /// </summary>

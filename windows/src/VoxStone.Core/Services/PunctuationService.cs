@@ -68,6 +68,19 @@ public static class PunctuationService
         }
     }
 
+    /// <summary>提前把 ONNX 会话建好，避免第一次出字时现场加载占掉半秒。</summary>
+    public static void Warmup()
+    {
+        if (!IsModelAvailable())
+        {
+            return;
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        TryRestore("语砚预热");
+        AppLog.Info($"标点模型预热完成：{watch.ElapsedMilliseconds} ms");
+    }
+
     /// <summary>首次使用时后台下载标点模型。</summary>
     public static async Task<bool> EnsureModelAsync(
         IProgress<double>? progress = null,

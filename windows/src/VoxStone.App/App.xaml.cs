@@ -78,6 +78,17 @@ public partial class App : Application
 
         SettingsStore = new SettingsStore();
         Settings = SettingsStore.Load();
+
+        // 高精度档从 fp16 的 1.5 GB 换成了 540 MB 的量化 weights，旧配置要跟着迁移，
+        // 否则用户设置里存的还是已经下架的 ggml-medium.bin。
+        var migratedModel = ModelCatalog.Migrate(Settings.ModelName);
+        if (!string.Equals(migratedModel, Settings.ModelName, StringComparison.Ordinal))
+        {
+            AppLog.Info($"模型迁移：{Settings.ModelName} -> {migratedModel}");
+            Settings.ModelName = migratedModel;
+            SettingsStore.Save(Settings);
+        }
+
         AppLog.Info($"设置：模型={Settings.ModelName}，语言={Settings.Language}，热键={Settings.Hotkey}，输入设备={Settings.InputDeviceNumber}，剪贴板粘贴={Settings.UseClipboardPaste}，悬浮条={Settings.ShowOverlay}");
 
         Audio = new AudioCaptureService();
@@ -329,6 +340,8 @@ public partial class App : Application
         if (PunctuationService.IsModelAvailable())
         {
             AppLog.Info("标点模型已就绪");
+            // 首次补标点要现场建 ONNX 会话（约半秒），提前在后台做掉
+            _ = Task.Run(() => PunctuationService.Warmup());
             return;
         }
 
