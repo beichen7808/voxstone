@@ -15,16 +15,15 @@ using WinRT.Interop;
 namespace VoxStone.App;
 
 /// <summary>
-/// 不抢焦点的录音悬浮条：WS_EX_NOACTIVATE + AppWindow.Show(false)，
-/// 录音时显示在屏幕底部中央，转写结束自动隐藏。
+/// 不抢焦点的录音悬浮条：深色磨砂玻璃胶囊 + 九宫格声波闪烁 + 居中文字 + 停止按钮，
+/// 外观与 Mac 版对齐。录音时显示在屏幕底部中央，转写结束自动隐藏。
 /// </summary>
 public sealed partial class OverlayWindow : Window
 {
     private readonly DispatcherTimer _timer;
-    private readonly Rectangle[] _bars;
+    private readonly Ellipse[] _dots;
     private DispatcherTimer? _hideTimer;
-    private int _pulse;
-    private bool _expanded;
+    private float _level;
     private int _diagnosticCaptures;
 
     public OverlayWindow()
@@ -41,37 +40,33 @@ public sealed partial class OverlayWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        // 窗口固定成一个足够大的透明画布，内容居中：录音过程中不再改窗口尺寸。
-        // 分层亚克力窗口在 NOACTIVATE 状态下改尺寸后新区域常常不重绘，实时文字就会“看不见”。
-        // 鼠标穿透，所以多出来的透明区域不会挡住点击。
-        AppWindow.Resize(new SizeInt32(720, 220));
-
-        SystemBackdrop = new DesktopAcrylicBackdrop();
+        // 窗口固定成一个略大的透明画布，内容居中，录音过程中不改尺寸。
+        AppWindow.Resize(new SizeInt32(520, 140));
 
         var hwnd = WindowNative.GetWindowHandle(this);
         var extendedStyle = Win32.GetWindowLongPtrW(hwnd, Win32.GWL_EXSTYLE).ToInt64();
         Win32.SetWindowLongPtrW(
             hwnd,
             Win32.GWL_EXSTYLE,
-            new IntPtr(extendedStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TRANSPARENT));
+            new IntPtr(extendedStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW));
 
         var rounded = 2; // DWMWCP_ROUND
         Win32.DwmSetWindowAttribute(hwnd, 33, ref rounded, sizeof(int));
 
-        _bars = new[] { Bar1, Bar2, Bar3, Bar4, Bar5 };
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
+        _dots = new[] { Dot1, Dot2, Dot3, Dot4, Dot5, Dot6, Dot7, Dot8, Dot9 };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => Tick();
     }
+
+    /// <summary>点了悬浮条上的「停止」按钮。</summary>
+    public event Action? StopRequested;
 
     public void ShowRecording()
     {
         _hideTimer?.Stop();
-        StatusText.Text = "正在聆听…";
-        Dot.Visibility = Visibility.Visible;
-        PartialText.Text = string.Empty;
-        PartialText.Visibility = Visibility.Collapsed;
-        SetExpanded(false);
-        _pulse = 0;
+        Label.Text = "正在聆听…";
+        Dots.Visibility = Visibility.Visible;
+        _level = 0;
         _timer.Start();
         ShowOverlay();
     }
@@ -79,14 +74,13 @@ public sealed partial class OverlayWindow : Window
     public void ShowTranscribing()
     {
         _hideTimer?.Stop();
-        StatusText.Text = "正在识别…";
-        Dot.Visibility = Visibility.Collapsed;
+        Label.Text = "正在识别…";
+        Dots.Visibility = Visibility.Collapsed;
         _timer.Stop();
-        ResetBars();
         ShowOverlay();
     }
 
-    /// <summary>显示录音中的实时识别文字，并把悬浮条展开成两行。</summary>
+    /// <summary>显示录音中的实时识别文字。</summary>
     public void ShowPartialText(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -94,27 +88,28 @@ public sealed partial class OverlayWindow : Window
             return;
         }
 
-        PartialText.Text = text;
-        PartialText.Visibility = Visibility.Visible;
-        SetExpanded(true);
+        Label.Text = text;
+        Dots.Visibility = Visibility.Visible;
+        if (!_timer.IsEnabled)
+        {
+            _timer.Start();
+        }
+
         ShowOverlay();
         RootGrid.UpdateLayout();
         var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1;
         AppLog.Info(
             $"悬浮条显示实时文字：{text.Length} 字符，窗口 {AppWindow.Size.Width}x{AppWindow.Size.Height}，" +
             $"缩放 {scale:F2}，胶囊 {Pill.ActualWidth:F0}x{Pill.ActualHeight:F0}，" +
-            $"文字 {PartialText.ActualWidth:F0}x{PartialText.ActualHeight:F0}");
+            $"文字 {Label.ActualWidth:F0}x{Label.ActualHeight:F0}");
         _ = CaptureForDiagnosticsAsync();
     }
 
     public void ShowMessage(string message)
     {
-        StatusText.Text = message;
-        PartialText.Text = string.Empty;
-        PartialText.Visibility = Visibility.Collapsed;
-        SetExpanded(false);
+        Label.Text = message;
+        Dots.Visibility = Visibility.Collapsed;
         _timer.Stop();
-        ResetBars();
         ShowOverlay();
 
         _hideTimer?.Stop();
@@ -131,30 +126,36 @@ public sealed partial class OverlayWindow : Window
         _hideTimer.Start();
     }
 
+    /// <summary>录入音量（0~1），用来控制九宫格闪烁的亮度。</summary>
     public void SetLevel(float level)
     {
-        for (var i = 0; i < _bars.Length; i++)
-        {
-            var factor = Math.Clamp(level - i * 0.1f, 0f, 1f);
-            _bars[i].Height = 6 + 18 * factor;
-        }
+        _level = Math.Clamp(level, 0f, 1f);
     }
 
     public void HideOverlay()
     {
         _hideTimer?.Stop();
         _timer.Stop();
-        ResetBars();
-        PartialText.Text = string.Empty;
-        PartialText.Visibility = Visibility.Collapsed;
-        SetExpanded(false);
+        foreach (var dot in _dots)
+        {
+            dot.Opacity = 0.3;
+        }
+
         AppWindow.Hide();
     }
 
     private void Tick()
     {
-        _pulse = (_pulse + 1) % 10;
-        Dot.Opacity = 0.45 + 0.55 * Math.Abs(5 - _pulse) / 5.0;
+        var ceiling = 0.5 + 0.5 * _level;
+        foreach (var dot in _dots)
+        {
+            dot.Opacity = 0.15 + 0.85 * Random.Shared.NextDouble() * ceiling;
+        }
+    }
+
+    private void StopButton_Click(object sender, RoutedEventArgs e)
+    {
+        StopRequested?.Invoke();
     }
 
     /// <summary>
@@ -208,29 +209,10 @@ public sealed partial class OverlayWindow : Window
         }
     }
 
-    private void ResetBars()
-    {
-        foreach (var bar in _bars)
-        {
-            bar.Height = 6;
-        }
-
-        Dot.Opacity = 1;
-    }
-
     private void ShowOverlay()
     {
         PositionBottomCenter();
         AppWindow.Show(false);
-    }
-
-    /// <summary>有实时文字时展开成两行，收起时恢复成单行胶囊。窗口尺寸固定，只切换内容。</summary>
-    private void SetExpanded(bool expanded)
-    {
-        _expanded = expanded;
-        Pill.HorizontalAlignment = HorizontalAlignment.Center;
-        Pill.VerticalAlignment = VerticalAlignment.Center;
-        PositionBottomCenter();
     }
 
     private void PositionBottomCenter()
@@ -241,6 +223,6 @@ public sealed partial class OverlayWindow : Window
 
         AppWindow.Move(new PointInt32(
             workArea.X + (workArea.Width - size.Width) / 2,
-            workArea.Y + workArea.Height - size.Height - 38));
+            workArea.Y + workArea.Height - size.Height - 40));
     }
 }

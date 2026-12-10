@@ -8,43 +8,81 @@
             x:Name="Pill"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            Background="Transparent"
-            BorderBrush="#33FFFFFF"
+            BorderBrush="#26FFFFFF"
             BorderThickness="1"
             CornerRadius="34"
-            Padding="22,14">
-            <StackPanel Orientation="Vertical" Spacing="8" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Ellipse
-                        x:Name="Dot"
-                        Width="10"
-                        Height="10"
-                        Fill="#E5484D"
-                        VerticalAlignment="Center" />
-                    <TextBlock
-                        x:Name="StatusText"
-                        Text="正在聆听…"
-                        FontSize="15"
-                        VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                        <Rectangle x:Name="Bar1" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                        <Rectangle x:Name="Bar2" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                        <Rectangle x:Name="Bar3" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                        <Rectangle x:Name="Bar4" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                        <Rectangle x:Name="Bar5" Width="4" Height="6" RadiusX="2" RadiusY="2" Fill="#F97316" />
-                    </StackPanel>
-                </StackPanel>
+            Padding="18,12">
+            <Border.Background>
+                <AcrylicBrush
+                    BackgroundSource="HostBackdrop"
+                    TintColor="#1A1A1C"
+                    TintOpacity="0.72"
+                    FallbackColor="#E61A1A1C" />
+            </Border.Background>
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 3x3 小圆点，录音时错落闪烁，和 Mac 版一致 -->
+                <Grid
+                    x:Name="Dots"
+                    Grid.Column="0"
+                    Width="18"
+                    Height="18"
+                    RowSpacing="3"
+                    ColumnSpacing="3"
+                    VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse x:Name="Dot1" Grid.Row="0" Grid.Column="0" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot2" Grid.Row="0" Grid.Column="1" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot3" Grid.Row="0" Grid.Column="2" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot4" Grid.Row="1" Grid.Column="0" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot5" Grid.Row="1" Grid.Column="1" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot6" Grid.Row="1" Grid.Column="2" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot7" Grid.Row="2" Grid.Column="0" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot8" Grid.Row="2" Grid.Column="1" Fill="White" Opacity="0.3" />
+                    <Ellipse x:Name="Dot9" Grid.Row="2" Grid.Column="2" Fill="White" Opacity="0.3" />
+                </Grid>
+
                 <TextBlock
-                    x:Name="PartialText"
-                    Visibility="Collapsed"
-                    MaxWidth="500"
-                    FontSize="14"
-                    LineHeight="20"
-                    Foreground="#F2FFFFFF"
-                    TextWrapping="Wrap"
-                    MaxLines="2"
+                    x:Name="Label"
+                    Grid.Column="1"
+                    MinWidth="130"
+                    MaxWidth="320"
+                    Text="正在聆听…"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Foreground="White"
+                    VerticalAlignment="Center"
                     TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+
+                <Button
+                    x:Name="StopButton"
+                    Grid.Column="2"
+                    Content="停止"
+                    Click="StopButton_Click"
+                    Background="#33FFFFFF"
+                    Foreground="White"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Padding="10,4"
+                    Height="30"
+                    CornerRadius="15"
+                    BorderThickness="0"
+                    VerticalAlignment="Center" />
+            </Grid>
         </Border>
     </Grid>
 </Window>

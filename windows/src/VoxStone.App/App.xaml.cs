@@ -125,6 +125,7 @@ public partial class App : Application
         try
         {
             _overlay = new OverlayWindow();
+            _overlay.StopRequested += () => _ = Controller.ToggleAsync();
         }
         catch (Exception ex)
         {
