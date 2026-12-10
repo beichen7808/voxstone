@@ -14,7 +14,6 @@
             Padding="18,12">
             <Border.Background>
                 <AcrylicBrush
-                    BackgroundSource="HostBackdrop"
                     TintColor="#1A1A1C"
                     TintOpacity="0.72"
                     FallbackColor="#E61A1A1C" />
