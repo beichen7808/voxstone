@@ -11,6 +11,9 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <!-- SenseVoice 主引擎：sherpa-onnx 的离线识别（CPU，int8 量化） -->
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.4" />
   </ItemGroup>
 
   <!-- GPU 实验包专用：带 Vulkan 后端的原生库，默认不打进普通包 -->

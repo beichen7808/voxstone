@@ -96,6 +96,8 @@ jobs:
             ${{ github.workspace }}/publish/VoxStone.App.pdb
             ${{ github.workspace }}/publish/VoxStone.Core.dll
             ${{ github.workspace }}/publish/VoxStone.Core.pdb
+            ${{ github.workspace }}/publish/sherpa-onnx-c-api.dll
+            ${{ github.workspace }}/publish/sherpa-onnx-c-api.pdb
           if-no-files-found: error
 
       - name: Upload artifact

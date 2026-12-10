@@ -36,6 +36,9 @@ public partial class App : Application
 
     public WhisperService? PreviewWhisper { get; private set; }
 
+    /// <summary>主识别引擎：SenseVoice（sherpa-onnx，CPU）。</summary>
+    public SenseVoiceService SenseVoice { get; private set; } = null!;
+
     public TextInjector Injector { get; private set; } = null!;
 
     public UsageStatsStore Stats { get; private set; } = null!;
@@ -96,10 +99,18 @@ public partial class App : Application
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
         AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
 
+        // 主引擎 SenseVoice 的模型放在独立子目录，和 Whisper 的 ggml 文件并列
+        SenseVoice = new SenseVoiceService(Settings.ModelDirectory is { Length: > 0 } senseRoot
+            ? Path.Combine(senseRoot, "sensevoice")
+            : null);
+
         // 预览用的模型：tiny 中文识别质量太差（实测全是错字），
         // 按 small → base → tiny 的顺序挑第一个已下载的。
+        // SenseVoice 在就不建 Whisper 预览：一个 190MB 的备胎只会在内存里白占地方。
         var previewCandidates = new[] { "ggml-small-q5_1.bin", "ggml-base-q5_1.bin", "ggml-tiny-q5_1.bin" };
-        var previewModel = previewCandidates.FirstOrDefault(Whisper.IsModelAvailable);
+        var previewModel = SenseVoice.IsModelAvailable()
+            ? null
+            : previewCandidates.FirstOrDefault(Whisper.IsModelAvailable);
         if (previewModel is not null)
         {
             PreviewWhisper = new WhisperService(Whisper.ModelDirectory);
@@ -108,13 +119,13 @@ public partial class App : Application
         else
         {
             // 一个多余模型都没有时不预览：拿主模型做预览会把 GPU 占死
-            AppLog.Warn("没有可用于实时预览的小模型，本次不启用实时预览");
+            AppLog.Info("本次不启用 Whisper 实时预览（SenseVoice 或缺小模型）");
             PreviewWhisper = null;
         }
 
         Injector = new TextInjector();
         Stats = new UsageStatsStore();
-        Controller = new RecordingController(Audio, Whisper, Injector, Settings, Stats, PreviewWhisper);
+        Controller = new RecordingController(Audio, Whisper, Injector, Settings, Stats, PreviewWhisper, SenseVoice);
 
         Controller.StateChanged += state => _dispatcherQueue.TryEnqueue(() => ApplyState(state));
         Controller.LevelChanged += level => _dispatcherQueue.TryEnqueue(() => _overlay?.SetLevel(level));
@@ -134,11 +145,11 @@ public partial class App : Application
         }
         CreateTrayIcon();
         RegisterHotkey();
-        PreloadModel();
+        PrepareRecognitionEngine();
         EnsurePunctuationModel();
 
         var silent = args.Arguments?.Contains("--silent", StringComparison.OrdinalIgnoreCase) == true;
-        if (!silent || !Whisper.IsModelAvailable(Settings.ModelName))
+        if (!silent || (!SenseVoice.IsModelAvailable() && !Whisper.IsModelAvailable(Settings.ModelName)))
         {
             ShowSettings();
         }
@@ -300,6 +311,55 @@ public partial class App : Application
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 识别引擎：有 SenseVoice 就用它（快、准、自带标点），没有就先按老路子跑 Whisper，
+    /// 同时后台把 SenseVoice 的 239MB 模型拉下来，下次启动自动换成它。
+    /// </summary>
+    private void PrepareRecognitionEngine()
+    {
+        if (SenseVoice.IsModelAvailable())
+        {
+            AppLog.Info("识别引擎：SenseVoice");
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await SenseVoice.LoadAsync().ConfigureAwait(false);
+                    await SenseVoice.WarmupAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Error("SenseVoice 加载失败，回退 Whisper", ex);
+                    PreloadModel();
+                }
+            });
+            return;
+        }
+
+        AppLog.Info("SenseVoice 模型缺失，先用 Whisper，后台下载 SenseVoice");
+        PreloadModel();
+
+        _ = Task.Run(async () =>
+        {
+            var ok = await SenseVoice.EnsureModelAsync().ConfigureAwait(false);
+            if (!ok)
+            {
+                AppLog.Warn("SenseVoice 模型下载失败，继续使用 Whisper");
+                return;
+            }
+
+            try
+            {
+                await SenseVoice.LoadAsync().ConfigureAwait(false);
+                AppLog.Info("SenseVoice 已就绪，下一次录音生效");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("SenseVoice 加载失败，继续使用 Whisper", ex);
+            }
+        });
     }
 
     private void PreloadModel()

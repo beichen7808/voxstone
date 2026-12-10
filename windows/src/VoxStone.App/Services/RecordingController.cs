@@ -17,6 +17,7 @@ public sealed class RecordingController
 {
     private readonly AudioCaptureService _audio;
     private readonly WhisperService _whisper;
+    private readonly SenseVoiceService? _senseVoice;
     private readonly WhisperService? _previewWhisper;
     private readonly bool _previewDedicated;
     private readonly TextInjector _injector;
@@ -26,10 +27,20 @@ public sealed class RecordingController
     private IntPtr _targetWindow;
     private CancellationTokenSource? _previewCts;
     private Task? _previewTask;
+    private string _lastPartial = string.Empty;
 
     // 16 kHz / 16-bit / 单声道：1 秒 = 32000 字节；Whisper 内部窗口固定 30 秒
     private const int BytesPerSecond = 32000;
     private const int WindowBytes = BytesPerSecond * 30;
+
+    // 预览只看最近 5 秒、600ms 刷一次：SenseVoice 解 5 秒约 0.5 秒，
+    // 和 Mac 版的 700ms 节奏基本一致，字是跟着嘴出的。
+    private const int PreviewWindowBytes = BytesPerSecond * 5;
+    private const int PreviewIntervalMs = 600;
+
+    // SenseVoice 比 Whisper 便宜一个数量级，窗口缩到 15 秒，
+    // 松手后要补算的尾巴最多 15 秒（约 1.5 秒），不用再等整段。
+    private const int SenseVoiceCommitBytes = BytesPerSecond * 15;
 
     /// <summary>录音过程中已经识别并落定的文字（按 30 秒窗口滚动提交）。</summary>
     private readonly System.Text.StringBuilder _committedText = new();
@@ -44,10 +55,12 @@ public sealed class RecordingController
         TextInjector injector,
         AppSettings settings,
         UsageStatsStore stats,
-        WhisperService? previewWhisper = null)
+        WhisperService? previewWhisper = null,
+        SenseVoiceService? senseVoice = null)
     {
         _audio = audio;
         _whisper = whisper;
+        _senseVoice = senseVoice;
         _previewWhisper = previewWhisper;
         _previewDedicated = previewWhisper is not null && !ReferenceEquals(previewWhisper, whisper);
         _injector = injector;
@@ -77,6 +90,9 @@ public sealed class RecordingController
 
     public RecordingState State { get; private set; } = RecordingState.Idle;
 
+    /// <summary>SenseVoice 模型就绪时它就是主引擎，Whisper 只做兜底。</summary>
+    private bool SenseVoiceReady => _senseVoice is { IsLoaded: true };
+
     public async Task ToggleAsync()
     {
         if (!await _gate.WaitAsync(0).ConfigureAwait(true))
@@ -103,7 +119,7 @@ public sealed class RecordingController
 
     private void Start()
     {
-        if (!_whisper.IsModelAvailable(_settings.ModelName))
+        if (!SenseVoiceReady && !_whisper.IsModelAvailable(_settings.ModelName))
         {
             AppLog.Warn($"模型未下载，取消录音：{_settings.ModelName}");
             Message?.Invoke("模型还没下载完成，请先打开设置下载模型");
@@ -113,9 +129,12 @@ public sealed class RecordingController
         try
         {
             _targetWindow = Win32.GetForegroundWindow();
-            AppLog.Info($"开始录音：设备={_settings.InputDeviceNumber}，目标窗口=0x{_targetWindow.ToInt64():X}");
+            AppLog.Info(
+                $"开始录音：设备={_settings.InputDeviceNumber}，目标窗口=0x{_targetWindow.ToInt64():X}，" +
+                $"引擎={(SenseVoiceReady ? "SenseVoice" : "Whisper")}");
             _committedText.Clear();
             _committedBytes = 0;
+            _lastPartial = string.Empty;
             _audio.Start(_settings.InputDeviceNumber);
             SetState(RecordingState.Recording);
             StartPreview();
@@ -161,7 +180,8 @@ public sealed class RecordingController
 
         try
         {
-            if (!_whisper.IsModelLoadedFor(_settings.ModelName))
+            var sense = SenseVoiceReady;
+            if (!sense && !_whisper.IsModelLoadedFor(_settings.ModelName))
             {
                 AppLog.Info($"加载模型：{_settings.ModelName}，语言={_settings.Language}");
                 var loadWatch = Stopwatch.StartNew();
@@ -180,8 +200,10 @@ public sealed class RecordingController
             string tail;
             if (whole)
             {
-                AppLog.Info($"开始整段识别：{wav.Length} 字节，模型={_settings.ModelName}");
-                tail = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
+                AppLog.Info($"开始整段识别：{wav.Length} 字节，引擎={(sense ? "SenseVoice" : _settings.ModelName)}");
+                tail = sense
+                    ? await _senseVoice!.TranscribeWavAsync(wav).ConfigureAwait(true)
+                    : await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
             }
             else if (tailLength >= BytesPerSecond / 4)
             {
@@ -189,8 +211,10 @@ public sealed class RecordingController
                 Buffer.BlockCopy(wav, pcmStart, tailPcm, 0, tailLength);
                 AppLog.Info(
                     $"开始识别尾巴：{tailLength} 字节，已提交 {committedSeconds} 秒，" +
-                    $"模型={_settings.ModelName}");
-                tail = await _whisper.TranscribeAsync(WavWriter.FromPcm16(tailPcm)).ConfigureAwait(true);
+                    $"引擎={(sense ? "SenseVoice" : _settings.ModelName)}");
+                tail = sense
+                    ? await _senseVoice!.TranscribePcmAsync(tailPcm).ConfigureAwait(true)
+                    : await _whisper.TranscribeAsync(WavWriter.FromPcm16(tailPcm)).ConfigureAwait(true);
             }
             else
             {
@@ -202,10 +226,14 @@ public sealed class RecordingController
             var text = TextPostProcessor.Clean(raw);
             AppLog.Info($"识别完成：原始 {raw.Length} 字符，清理后 {text.Length} 字符，耗时 {watch.ElapsedMilliseconds} ms");
 
-            // 中文 Whisper 经常不带标点，交给独立的标点模型补；模型缺失时原样返回
-            var punctWatch = Stopwatch.StartNew();
-            text = PunctuationService.TryRestore(text);
-            AppLog.Info($"标点补全：{text.Length} 字符，耗时 {punctWatch.ElapsedMilliseconds} ms");
+            if (!sense)
+            {
+                // 中文 Whisper 经常不带标点，交给独立的标点模型补；模型缺失时原样返回。
+                // SenseVoice 自带标点，再补一遍会重复。
+                var punctWatch = Stopwatch.StartNew();
+                text = PunctuationService.TryRestore(text);
+                AppLog.Info($"标点补全：{text.Length} 字符，耗时 {punctWatch.ElapsedMilliseconds} ms");
+            }
             if (text.Length > 0)
             {
                 AppLog.Info($"识别文本：{Summarize(text)}");
@@ -287,37 +315,49 @@ public sealed class RecordingController
                     break;
                 }
 
-                if (_audio.RecordedBytes - _committedBytes < WindowBytes)
+                var sense = SenseVoiceReady;
+                var windowBytes = sense ? SenseVoiceCommitBytes : WindowBytes;
+                if (_audio.RecordedBytes - _committedBytes < windowBytes)
                 {
                     continue;
                 }
 
                 // 模型还没就绪（刚切模型 / 刚启动）时跳过，停止时统一加载
-                if (!_whisper.IsModelLoadedFor(_settings.ModelName))
+                if (!sense && !_whisper.IsModelLoadedFor(_settings.ModelName))
                 {
                     continue;
                 }
 
                 var offset = _committedBytes;
-                var chunk = _audio.GetPcmFrom(offset, WindowBytes);
-                if (chunk.Length < WindowBytes)
+                var chunk = _audio.GetPcmFrom(offset, windowBytes);
+                if (chunk.Length < windowBytes)
                 {
                     continue;
                 }
 
                 // 切在音量最低处，避免把一句话劈成两半
-                var cut = AudioPreprocessor.QuietCutLength(chunk, 0, WindowBytes);
+                var cut = AudioPreprocessor.QuietCutLength(
+                    chunk, 0, windowBytes, searchMs: sense ? 2500 : 1000);
                 if (cut < chunk.Length)
                 {
                     chunk = chunk[..cut];
                 }
 
                 var watch = Stopwatch.StartNew();
-                var result = await _whisper
-                    .TranscribeDetailedAsync(WavWriter.FromPcm16(chunk), cancellationToken)
-                    .ConfigureAwait(false);
+                string piece;
+                if (sense)
+                {
+                    piece = TextPostProcessor.Clean(
+                        await _senseVoice!.TranscribePcmAsync(chunk, cancellationToken).ConfigureAwait(false));
+                }
+                else
+                {
+                    var result = await _whisper
+                        .TranscribeDetailedAsync(WavWriter.FromPcm16(chunk), cancellationToken)
+                        .ConfigureAwait(false);
+                    piece = TextPostProcessor.Clean(result.Text);
+                }
 
-                var piece = TextPostProcessor.Clean(result.Text);
                 if (string.IsNullOrWhiteSpace(piece))
                 {
                     AppLog.Info($"流式提交为空，跳过 {chunk.Length / (double)BytesPerSecond:F1} 秒");
@@ -433,93 +473,29 @@ public sealed class RecordingController
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                await Task.Delay(1800, cancellationToken).ConfigureAwait(false);
+                var sense = SenseVoiceReady;
+                await Task.Delay(sense ? PreviewIntervalMs : 1800, cancellationToken)
+                    .ConfigureAwait(false);
 
                 if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
                 {
                     break;
                 }
 
-                var preview = _previewWhisper;
-                if (preview is null || !preview.IsLoaded)
-                {
-                    continue;
-                }
-
-                // 已经流式提交过的部分不再重复预览，只看还没算过的那一截
-                var pcm = _audio.GetPcmFrom(_committedBytes);
-                var maxPreview = BytesPerSecond * 7;
-                if (pcm.Length > maxPreview)
-                {
-                    pcm = pcm[^maxPreview..];
-                }
-
-                if (pcm.Length < 16000 * 2)
-                {
-                    continue;
-                }
-
-                // 整段只解码一次：以前按语音区间切成 3 段各算一次，
-                // 每次都要把音频补到 30 秒再跑编码器，GPU 被占满且上下文割裂，错字特别多。
-                var clip = AudioPreprocessor.TrimSilence(pcm);
-                if (clip.Length < 16000)
-                {
-                    AppLog.Info("预览跳过：没有检测到语音区间");
-                    continue;
-                }
-
                 try
                 {
-                    var previewWatch = Stopwatch.StartNew();
-                    var clipSeconds = clip.Length / 32000.0;
-                    var result = await preview
-                        .TranscribeDetailedAsync(WavWriter.FromPcm16(clip))
-                        .ConfigureAwait(false);
-
-                    if (previewWatch.ElapsedMilliseconds > 900)
+                    if (sense)
                     {
-                        AppLog.Info(
-                            $"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms，{clipSeconds:F1}s");
+                        await PreviewSenseVoiceAsync(cancellationToken).ConfigureAwait(false);
                     }
-
-                    if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
+                    else
                     {
-                        break;
+                        await PreviewWhisperAsync(cancellationToken).ConfigureAwait(false);
                     }
-
-                    if (result.NoSpeechProbability >= 0.6f)
-                    {
-                        AppLog.Info(
-                            $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，{clipSeconds:F1}s，" +
-                            $"文本={Summarize(TextPostProcessor.Clean(result.Text))}");
-                        continue;
-                    }
-
-                    var text = TextPostProcessor.Clean(result.Text);
-                    if (string.IsNullOrWhiteSpace(text) ||
-                        TextPostProcessor.LooksLikeHallucination(text, clipSeconds))
-                    {
-                        AppLog.Info($"预览丢弃疑似幻听：{text.Length} 字符，{clipSeconds:F1}s");
-                        continue;
-                    }
-
-                    // 预览也补标点，让胶囊和最终上屏看起来一致
-                    var punctWatch = Stopwatch.StartNew();
-                    var punctuated = PunctuationService.TryRestore(text);
-                    if (punctWatch.ElapsedMilliseconds > 150)
-                    {
-                        AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
-                    }
-
-                    // 已提交的 30 秒窗口文字是主模型算的，接在前面一起显示
-                    var display = JoinPieces(CommittedText(), punctuated);
-                    if (display.Length > 26)
-                    {
-                        display = "…" + display[^26..];
-                    }
-
-                    AppLog.Info($"预览文本：{Summarize(display)}");
-                    PartialText?.Invoke(display);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -531,6 +507,149 @@ public sealed class RecordingController
         {
             // 正常停止。
         }
+    }
+
+    /// <summary>
+    /// SenseVoice 预览：只看还没提交的最近 5 秒，600ms 刷一次。
+    /// 以前 small 模型 1.8 秒才刷一次、还带着一堆错字，现在字基本跟着嘴出。
+    /// </summary>
+    private async Task PreviewSenseVoiceAsync(CancellationToken cancellationToken)
+    {
+        var pcm = _audio.GetPcmFrom(_committedBytes);
+        if (pcm.Length > PreviewWindowBytes)
+        {
+            pcm = pcm[^PreviewWindowBytes..];
+        }
+
+        if (pcm.Length < BytesPerSecond / 2)
+        {
+            return;
+        }
+
+        // 静音段喂给模型最容易兑现「幻听」，先裁掉首尾没声音的部分
+        var clip = AudioPreprocessor.TrimSilence(pcm);
+        if (clip.Length < 16000)
+        {
+            return;
+        }
+
+        var watch = Stopwatch.StartNew();
+        var raw = await _senseVoice!.TranscribePcmAsync(clip, cancellationToken).ConfigureAwait(false);
+        var elapsed = watch.ElapsedMilliseconds;
+
+        if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
+        {
+            return;
+        }
+
+        if (elapsed > PreviewIntervalMs)
+        {
+            AppLog.Info($"SenseVoice 预览耗时 {elapsed} ms，{clip.Length / (double)BytesPerSecond:F1} 秒");
+        }
+
+        var text = TextPostProcessor.Clean(raw);
+        if (string.IsNullOrWhiteSpace(text) || TextPostProcessor.LooksLikeHallucination(text))
+        {
+            return;
+        }
+
+        // 已提交的那几段文字接在前面，悬浮条只显示最后 26 个字
+        var display = JoinPieces(CommittedText(), text);
+        if (display.Length > 26)
+        {
+            display = "…" + display[^26..];
+        }
+
+        if (display == _lastPartial)
+        {
+            return;
+        }
+
+        _lastPartial = display;
+        PartialText?.Invoke(display);
+    }
+
+    /// <summary>Whisper 兜底预览：small 模型整段只解码一次，结果只用于悬浮条。</summary>
+    private async Task PreviewWhisperAsync(CancellationToken cancellationToken)
+    {
+        var preview = _previewWhisper;
+        if (preview is null || !preview.IsLoaded)
+        {
+            return;
+        }
+
+        // 已经流式提交过的部分不再重复预览，只看还没算过的那一截
+        var pcm = _audio.GetPcmFrom(_committedBytes);
+        var maxPreview = BytesPerSecond * 7;
+        if (pcm.Length > maxPreview)
+        {
+            pcm = pcm[^maxPreview..];
+        }
+
+        if (pcm.Length < 16000 * 2)
+        {
+            return;
+        }
+
+        // 整段只解码一次：以前按语音区间切成 3 段各算一次，
+        // 每次都要把音频补到 30 秒再跑编码器，GPU 被占满且上下文割裂，错字特别多。
+        var clip = AudioPreprocessor.TrimSilence(pcm);
+        if (clip.Length < 16000)
+        {
+            AppLog.Info("预览跳过：没有检测到语音区间");
+            return;
+        }
+
+        var previewWatch = Stopwatch.StartNew();
+        var clipSeconds = clip.Length / 32000.0;
+        var result = await preview
+            .TranscribeDetailedAsync(WavWriter.FromPcm16(clip))
+            .ConfigureAwait(false);
+
+        if (previewWatch.ElapsedMilliseconds > 900)
+        {
+            AppLog.Info(
+                $"预览解码耗时 {previewWatch.ElapsedMilliseconds} ms，{clipSeconds:F1}s");
+        }
+
+        if (cancellationToken.IsCancellationRequested || State != RecordingState.Recording)
+        {
+            return;
+        }
+
+        if (result.NoSpeechProbability >= 0.6f)
+        {
+            AppLog.Info(
+                $"预览丢弃：无语音概率 {result.NoSpeechProbability:F2}，{clipSeconds:F1}s，" +
+                $"文本={Summarize(TextPostProcessor.Clean(result.Text))}");
+            return;
+        }
+
+        var text = TextPostProcessor.Clean(result.Text);
+        if (string.IsNullOrWhiteSpace(text) ||
+            TextPostProcessor.LooksLikeHallucination(text, clipSeconds))
+        {
+            AppLog.Info($"预览丢弃疑似幻听：{text.Length} 字符，{clipSeconds:F1}s");
+            return;
+        }
+
+        // 预览也补标点，让胶囊和最终上屏看起来一致
+        var punctWatch = Stopwatch.StartNew();
+        var punctuated = PunctuationService.TryRestore(text);
+        if (punctWatch.ElapsedMilliseconds > 150)
+        {
+            AppLog.Info($"预览标点耗时 {punctWatch.ElapsedMilliseconds} ms");
+        }
+
+        // 已提交窗口的文字是主模型算的，接在前面一起显示
+        var display = JoinPieces(CommittedText(), punctuated);
+        if (display.Length > 26)
+        {
+            display = "…" + display[^26..];
+        }
+
+        AppLog.Info($"预览文本：{Summarize(display)}");
+        PartialText?.Invoke(display);
     }
 
     private async Task StopPreviewAsync()
@@ -549,6 +668,23 @@ public sealed class RecordingController
 
         if (task is not null)
         {
+            // SenseVoice 的预览和整段识别共用一个原生上下文，但解码本身是串行化的：
+            // 最多等当前这一次 5 秒窗口算完，不要让它无限期吊着停止流程。
+            if (SenseVoiceReady)
+            {
+                try
+                {
+                    await task.WaitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(true);
+                }
+                catch
+                {
+                    // 超时就放行，整段识别会自己排队等那把解码锁。
+                }
+
+                _ = task.ContinueWith(_ => cts.Dispose(), TaskScheduler.Default);
+                return;
+            }
+
             if (_previewDedicated)
             {
                 // 独立预览上下文：结果直接丢弃，最多等 300ms，避免拖慢整段识别

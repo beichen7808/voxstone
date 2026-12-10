@@ -7,6 +7,7 @@ using VoxStone.Core.Services;
 // 用来确认某个模型在 Vulkan 后端能否加载、转写要多久。
 //
 //   VoxWhisperProbe --models <模型目录> [--model <文件名>] [--audio <wav>] [--cpu]
+//   VoxWhisperProbe --models <模型目录> --audio <wav> --sense [--sense-dir <目录>]
 //
 // 原生崩溃会直接带走进程，所以建议一个模型跑一次，由外部脚本收集退出码。
 
@@ -15,7 +16,9 @@ Console.OutputEncoding = Encoding.UTF8;
 string? modelsDir = null;
 string? onlyModel = null;
 string? audioPath = null;
+string? senseDir = null;
 var forceCpu = false;
+var sense = false;
 
 for (var i = 0; i < args.Length; i++)
 {
@@ -32,6 +35,12 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--cpu":
             forceCpu = true;
+            break;
+        case "--sense":
+            sense = true;
+            break;
+        case "--sense-dir":
+            senseDir = ++i < args.Length ? args[i] : null;
             break;
     }
 }
@@ -60,6 +69,68 @@ if (!string.IsNullOrEmpty(audioPath) && File.Exists(audioPath))
 }
 
 Console.WriteLine($"PROBE models={modelsDir} cpu={forceCpu} audio={audioPath ?? "none"} {audioSeconds:F1}s");
+
+// SenseVoice 自测：加载耗时、整段耗时、以及 5 秒预览窗口的耗时（决定悬浮条刷新节奏）
+if (sense)
+{
+    var dir = senseDir ?? Path.Combine(modelsDir, "sensevoice");
+    var voice = new SenseVoiceService(dir);
+    Console.WriteLine($"SENSE dir={dir} available={voice.IsModelAvailable()}");
+    if (!voice.IsModelAvailable())
+    {
+        Console.WriteLine("SENSE-SKIP not-found");
+        return;
+    }
+
+    try
+    {
+        var loadWatch = Stopwatch.StartNew();
+        await voice.LoadAsync();
+        Console.WriteLine($"SENSE-LOAD {loadWatch.ElapsedMilliseconds}ms");
+
+        if (wav is not null && wav.Length > 44)
+        {
+            var pcm = new byte[wav.Length - 44];
+            Buffer.BlockCopy(wav, 44, pcm, 0, pcm.Length);
+
+            for (var pass = 1; pass <= 2; pass++)
+            {
+                var runWatch = Stopwatch.StartNew();
+                var text = TextPostProcessor.Clean(await voice.TranscribePcmAsync(pcm));
+                var ms = runWatch.ElapsedMilliseconds;
+                var rtf = audioSeconds > 0 ? ms / 1000.0 / audioSeconds : 0;
+                Console.WriteLine(
+                    $"SENSE-RUN pass={pass} audio={audioSeconds:F1}s decode={ms}ms chars={text.Length} rtf={rtf:F3}x");
+                if (pass == 2)
+                {
+                    Console.WriteLine($"SENSE-TEXT {text}");
+                }
+            }
+
+            var windowBytes = Math.Min(pcm.Length, 32000 * 5);
+            var slice = pcm[^windowBytes..];
+            for (var run = 1; run <= 3; run++)
+            {
+                var previewWatch = Stopwatch.StartNew();
+                var text = TextPostProcessor.Clean(await voice.TranscribePcmAsync(slice));
+                Console.WriteLine(
+                    $"SENSE-PREVIEW run={run} audio={windowBytes / 32000.0:F1}s " +
+                    $"decode={previewWatch.ElapsedMilliseconds}ms chars={text.Length}");
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"SENSE-FAIL {ex.GetType().Name}: {ex.Message}");
+    }
+    finally
+    {
+        voice.Dispose();
+    }
+
+    Console.WriteLine("PROBE-DONE");
+    return;
+}
 
 var targets = onlyModel is not null
     ? new[] { onlyModel }
