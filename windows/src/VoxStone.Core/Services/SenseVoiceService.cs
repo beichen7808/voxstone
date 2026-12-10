@@ -36,12 +36,38 @@ public sealed class SenseVoiceService : IDisposable
 
     public SenseVoiceService(string? modelDirectory = null)
     {
-        ModelDirectory = modelDirectory ?? Path.Combine(
+        ModelDirectory = PickDirectory(modelDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "VoxStone",
             "models",
-            "sensevoice");
+            "sensevoice"));
     }
+
+    /// <summary>
+    /// sherpa-onnx 的 C 接口用 ANSI 字符串传文件路径，用户名带中文时（C:\Users\糖豆的小本本\…）
+    /// 模型打不开，表现为加载 50ms 就“成功”、随后解码空引用。
+    /// 这里一旦发现路径含非 ASCII，就换到 C:\Users\Public 下的 ASCII 目录。
+    /// </summary>
+    private static string PickDirectory(string preferred)
+    {
+        if (IsAscii(preferred))
+        {
+            return preferred;
+        }
+
+        var publicRoot = Path.GetDirectoryName(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments));
+        if (string.IsNullOrEmpty(publicRoot))
+        {
+            publicRoot = @"C:\Users\Public";
+        }
+
+        var fallback = Path.Combine(publicRoot, "VoxStone", "models", "sensevoice");
+        AppLog.Warn($"模型路径含中文，SenseVoice 目录改用 {fallback}");
+        return fallback;
+    }
+
+    private static bool IsAscii(string path) => path.All(c => c < 128);
 
     /// <summary>模型目录：model.int8.onnx + tokens.txt。</summary>
     public string ModelDirectory { get; }
