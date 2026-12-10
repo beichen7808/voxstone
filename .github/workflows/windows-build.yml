@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      gpu:
+        description: "启用 Vulkan 后端（实验）"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -38,7 +43,9 @@ jobs:
         run: dotnet test tests/VoxStone.Core.Tests/VoxStone.Core.Tests.csproj -c Release
 
       - name: Publish App (win-x64)
-        run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
+        env:
+          VOXGPU: ${{ (inputs.gpu == true || inputs.gpu == 'true') && 'true' || 'false' }}
+        run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:VoxGpu=$env:VOXGPU /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
       - name: Verify WinUI XAML resources
         shell: pwsh
@@ -70,6 +77,6 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VoxStone-win-x64
+          name: VoxStone-win-x64${{ (inputs.gpu == true || inputs.gpu == 'true') && '-gpu' || '' }}
           path: publish
           if-no-files-found: error

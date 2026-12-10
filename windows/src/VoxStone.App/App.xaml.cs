@@ -95,7 +95,7 @@ public partial class App : Application
             {
                 try
                 {
-                    await preview.LoadAsync(tiny.FileName, language).ConfigureAwait(false);
+                    await preview.LoadAsync(tiny.FileName, language, threads: 2).ConfigureAwait(false);
                     AppLog.Info($"预览模型已就绪：{tiny.FileName}");
                 }
                 catch (Exception ex)

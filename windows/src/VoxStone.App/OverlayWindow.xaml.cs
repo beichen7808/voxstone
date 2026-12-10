@@ -1,6 +1,4 @@
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Composition;
-using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -13,7 +11,6 @@ using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
-using WinRT;
 using WinRT.Interop;
 
 namespace VoxStone.App;
@@ -30,8 +27,6 @@ public sealed partial class OverlayWindow : Window
     private float _level;
     private int _diagnosticCaptures;
     private int _framePixelLogs;
-    private DesktopAcrylicController? _acrylicController;
-    private SystemBackdropConfiguration? _acrylicConfig;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -83,9 +78,6 @@ public sealed partial class OverlayWindow : Window
         var height = (int)Math.Round(64 * scale);
         AppWindow.Resize(new SizeInt32(width, height));
 
-        // 磨砂必须是深色的：默认磨砂跟随系统浅色主题，胶囊圆角外那圈会发白。
-        EnableDarkAcrylic(hwnd);
-
         // 系统圆角，让窗口外框也跟着收一点
         var dark = 1;
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
@@ -98,18 +90,9 @@ public sealed partial class OverlayWindow : Window
             Win32.GWL_EXSTYLE,
             new IntPtr(extendedStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW));
 
-        var rounded = 2; // DWMWCP_ROUND
-        Win32.DwmSetWindowAttribute(hwnd, 33, ref rounded, sizeof(int));
-
         _dots = new[] { Dot1, Dot2, Dot3, Dot4, Dot5, Dot6, Dot7, Dot8, Dot9 };
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => Tick();
-
-        Closed += (_, _) =>
-        {
-            _acrylicController?.Dispose();
-            _acrylicController = null;
-        };
     }
 
     /// <summary>点了悬浮条上的「停止」按钮。</summary>
@@ -268,38 +251,6 @@ public sealed partial class OverlayWindow : Window
     {
         PositionBottomCenter();
         AppWindow.Show(false);
-    }
-
-    /// <summary>
-    /// 用深色磨砂：默认的 DesktopAcrylicBackdrop 跟随系统浅色主题，
-    /// 胶囊圆角外露出的那圈磨砂就是白的。这里显式指定深色主题。
-    /// </summary>
-    private void EnableDarkAcrylic(IntPtr hwnd)
-    {
-        try
-        {
-            if (DesktopAcrylicController.IsSupported())
-            {
-                _acrylicConfig = new SystemBackdropConfiguration
-                {
-                    IsInputActive = true,
-                    Theme = SystemBackdropTheme.Dark,
-                };
-                _acrylicController = new DesktopAcrylicController();
-                _acrylicController.SetSystemBackdropConfiguration(_acrylicConfig);
-                _acrylicController.AddSystemBackdropTarget(this.As<ICompositionSupportsSystemBackdrop>());
-                AppLog.Info("悬浮条使用深色磨砂背景");
-                return;
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn($"深色磨砂失败，回退系统磨砂：{ex.Message}");
-            _acrylicController?.Dispose();
-            _acrylicController = null;
-        }
-
-        SystemBackdrop = new DesktopAcrylicBackdrop();
     }
 
     /// <summary>把窗口四个位置的屏幕像素记到日志，用来确认那圈白框有没有真的消失。</summary>

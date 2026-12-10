@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>VoxStone.Core</RootNamespace>
+    <VoxGpu Condition="'$(VoxGpu)' == ''">false</VoxGpu>
   </PropertyGroup>
 
   <ItemGroup>
@@ -10,6 +11,11 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+  </ItemGroup>
+
+  <!-- GPU 实验包专用：带 Vulkan 后端的原生库，默认不打进普通包 -->
+  <ItemGroup Condition="'$(VoxGpu)' == 'true'">
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
   </ItemGroup>
 
 </Project>

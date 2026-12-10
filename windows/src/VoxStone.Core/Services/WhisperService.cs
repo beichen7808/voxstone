@@ -175,7 +175,8 @@ public sealed class WhisperService : IDisposable
 
         if (threads <= 0)
         {
-            threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
+            // 留两个核给界面和预览，剩下的都给识别；i5-13420H 这类 12 线程机器能拿满 8
+            threads = Math.Clamp(Environment.ProcessorCount - 2, 4, 8);
         }
 
         var languageToUse = string.IsNullOrWhiteSpace(language) ? "zh" : language;
@@ -190,6 +191,20 @@ public sealed class WhisperService : IDisposable
                 _processor = null;
                 _factory?.Dispose();
                 _factory = null;
+
+                // Vulkan 实验包：原生库在 runtimes\vulkan\win-x64，默认加载器只找 win-x64，
+                // 必须显式指定顺序，否则永远走 CPU。
+                var vulkanDll = Path.Combine(
+                    AppContext.BaseDirectory, "runtimes", "vulkan", "win-x64", "ggml-vulkan-whisper.dll");
+                if (File.Exists(vulkanDll))
+                {
+                    Whisper.net.LibraryLoader.RuntimeOptions.RuntimeLibraryOrder =
+                        new List<Whisper.net.LibraryLoader.RuntimeLibrary>
+                        {
+                            Whisper.net.LibraryLoader.RuntimeLibrary.Vulkan,
+                            Whisper.net.LibraryLoader.RuntimeLibrary.Cpu,
+                        };
+                }
 
                 var factory = WhisperFactory.FromPath(path);
                 try
@@ -214,6 +229,10 @@ public sealed class WhisperService : IDisposable
                     _processor = processor;
                     _loadedPath = path;
                     LastError = null;
+
+                    AppLog.Info(
+                        $"Whisper 计算后端：{Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary}" +
+                        $"（Vulkan 库{(File.Exists(vulkanDll) ? "存在" : "不存在")}）");
                 }
                 catch
                 {
