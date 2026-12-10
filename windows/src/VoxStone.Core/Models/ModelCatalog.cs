@@ -13,7 +13,7 @@ public static class ModelCatalog
         new WhisperModelInfo("ggml-tiny-q5_1.bin", "Tiny · 极速（约 32 MB）", 32L * 1024 * 1024),
         new WhisperModelInfo("ggml-base-q5_1.bin", "Base · 轻量（约 60 MB）", 60L * 1024 * 1024),
         new WhisperModelInfo("ggml-small-q5_1.bin", "Small · 推荐（约 190 MB）", 190L * 1024 * 1024),
-        new WhisperModelInfo("ggml-medium-q5_1.bin", "Medium · 高精度（约 540 MB）", 540L * 1024 * 1024),
+        new WhisperModelInfo("ggml-medium.bin", "Medium · 高精度（约 1.5 GB）", 1463L * 1024 * 1024),
     };
 
     public static WhisperModelInfo Default => All.First(m => m.FileName == "ggml-small-q5_1.bin");

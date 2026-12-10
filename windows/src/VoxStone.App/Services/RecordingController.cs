@@ -158,6 +158,10 @@ public sealed class RecordingController
             var raw = await _whisper.TranscribeAsync(wav).ConfigureAwait(true);
             var text = TextPostProcessor.Clean(raw);
             AppLog.Info($"识别完成：原始 {raw.Length} 字符，清理后 {text.Length} 字符，耗时 {watch.ElapsedMilliseconds} ms");
+            if (text.Length > 0)
+            {
+                AppLog.Info($"识别文本：{Summarize(text)}");
+            }
 
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -255,8 +259,17 @@ public sealed class RecordingController
                     }
 
                     var text = TextPostProcessor.Clean(raw);
-                    if (!string.IsNullOrWhiteSpace(text))
+                    if (string.IsNullOrWhiteSpace(text))
                     {
+                        AppLog.Info("预览结果为空，跳过");
+                    }
+                    else if (TextPostProcessor.LooksLikeHallucination(text))
+                    {
+                        AppLog.Info($"预览结果疑似幻听，已丢弃：{Summarize(text)}");
+                    }
+                    else
+                    {
+                        AppLog.Info($"预览文本：{Summarize(text)}");
                         PartialText?.Invoke(text);
                     }
                 }
@@ -333,4 +346,8 @@ public sealed class RecordingController
         State = state;
         StateChanged?.Invoke(state);
     }
+
+    /// <summary>日志里只保留前若干字符，避免整段正文写进日志。</summary>
+    private static string Summarize(string text, int limit = 40) =>
+        text.Length <= limit ? text : text[..limit] + "…";
 }

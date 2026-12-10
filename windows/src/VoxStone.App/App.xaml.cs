@@ -162,13 +162,25 @@ public partial class App : Application
         var menu = new MenuFlyout();
 
         var settingsItem = new MenuFlyoutItem { Text = "设置…" };
-        settingsItem.Click += (_, _) => ShowSettings();
+        settingsItem.Click += (_, _) =>
+        {
+            AppLog.Info("托盘菜单：设置");
+            ShowSettings();
+        };
 
         var recordItem = new MenuFlyoutItem { Text = "开始 / 停止录音" };
-        recordItem.Click += (_, _) => _ = Controller.ToggleAsync();
+        recordItem.Click += (_, _) =>
+        {
+            AppLog.Info("托盘菜单：开始/停止录音");
+            _ = Controller.ToggleAsync();
+        };
 
         var quitItem = new MenuFlyoutItem { Text = "退出" };
-        quitItem.Click += (_, _) => Quit();
+        quitItem.Click += (_, _) =>
+        {
+            AppLog.Info("托盘菜单：退出");
+            Quit();
+        };
 
         menu.Items.Add(settingsItem);
         menu.Items.Add(recordItem);
@@ -281,7 +293,7 @@ public partial class App : Application
         _overlay?.ShowMessage(message);
     }
 
-    private void Quit()
+    public void Quit()
     {
         AppLog.Info("用户退出 App");
         IsQuitting = true;

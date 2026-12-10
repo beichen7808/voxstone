@@ -299,4 +299,9 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         sender.Hide();
     }
+
+    private void QuitButton_Click(object sender, RoutedEventArgs e)
+    {
+        _app.Quit();
+    }
 }

@@ -151,6 +151,8 @@
                     Text="提示：首次使用需要下载模型；模型保存在 %LOCALAPPDATA%\VoxStone\models，识别全部在本地完成。"
                     Opacity="0.55"
                     TextWrapping="Wrap" />
+
+                <Button x:Name="QuitButton" Content="退出语砚" Click="QuitButton_Click" />
             </StackPanel>
         </ScrollViewer>
     </Grid>
