@@ -113,7 +113,12 @@
                 </StackPanel>
 
                 <StackPanel Spacing="6">
-                    <TextBlock Text="识别模型（本地 Whisper）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Text="识别引擎" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="EngineText" Opacity="0.85" TextWrapping="Wrap" />
+                    <TextBlock
+                        Text="备用模型（本地 Whisper，仅在 SenseVoice 不可用时才启用）"
+                        Opacity="0.65"
+                        TextWrapping="Wrap" />
                     <ComboBox
                         x:Name="ModelCombo"
                         HorizontalAlignment="Stretch"
@@ -151,7 +156,7 @@
                 </StackPanel>
 
                 <TextBlock
-                    Text="提示：首次使用需要下载模型；模型保存在 %LOCALAPPDATA%\VoxStone\models，识别全部在本地完成。"
+                    Text="识别全部在本地完成。SenseVoice 模型在 C:\Users\Public\VoxStone\models\sensevoice；Whisper 备用模型在 %LOCALAPPDATA%\VoxStone\models。"
                     Opacity="0.55"
                     TextWrapping="Wrap" />
 

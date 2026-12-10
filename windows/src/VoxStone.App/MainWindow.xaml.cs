@@ -287,11 +287,15 @@ public sealed partial class MainWindow : Window
             // 托管程序集没跟上时不能把整个窗口带崩，退化成 Whisper 状态显示
             AppLog.Warn($"读取 SenseVoice 状态失败：{ex.Message}");
         }
+        EngineText.Text = senseReady
+            ? $"SenseVoice（已就绪）· {_app.SenseVoice.ModelDirectory}"
+            : "Whisper（SenseVoice 未就绪，临时回退）";
+
         if (senseReady)
         {
             ModelStatusText.Text = available
-                ? "识别引擎：SenseVoice（已就绪）。这个 Whisper 模型仅作备用。"
-                : "识别引擎：SenseVoice（已就绪）。Whisper 模型可以不下载。";
+                ? "这个 Whisper 模型仅作备用。"
+                : "下面的 Whisper 模型可以不下载。";
             return;
         }
 
