@@ -22,11 +22,14 @@ namespace VoxStone.App;
 public sealed partial class OverlayWindow : Window
 {
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _typeTimer;
     private readonly Ellipse[] _dots;
     private DispatcherTimer? _hideTimer;
     private float _level;
     private int _diagnosticCaptures;
     private int _framePixelLogs;
+    private string _target = string.Empty;
+    private string _revealed = string.Empty;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -93,6 +96,10 @@ public sealed partial class OverlayWindow : Window
         _dots = new[] { Dot1, Dot2, Dot3, Dot4, Dot5, Dot6, Dot7, Dot8, Dot9 };
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => Tick();
+
+        // 逐字浮现：Mac 版的实时文字是一点点长出来的，这里用 24ms 一格追上新文本
+        _typeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(24) };
+        _typeTimer.Tick += (_, _) => TypeTick();
     }
 
     /// <summary>点了悬浮条上的「停止」按钮。</summary>
@@ -101,7 +108,7 @@ public sealed partial class OverlayWindow : Window
     public void ShowRecording()
     {
         _hideTimer?.Stop();
-        Label.Text = "正在聆听…";
+        SetStaticText("正在聆听…");
         Dots.Visibility = Visibility.Visible;
         _level = 0;
         _timer.Start();
@@ -111,13 +118,13 @@ public sealed partial class OverlayWindow : Window
     public void ShowTranscribing()
     {
         _hideTimer?.Stop();
-        Label.Text = "正在识别…";
+        SetStaticText("正在识别…");
         Dots.Visibility = Visibility.Collapsed;
         _timer.Stop();
         ShowOverlay();
     }
 
-    /// <summary>显示录音中的实时识别文字。</summary>
+    /// <summary>显示录音中的实时识别文字（逐字浮现，像 Mac 版那样长出来）。</summary>
     public void ShowPartialText(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -125,7 +132,29 @@ public sealed partial class OverlayWindow : Window
             return;
         }
 
-        Label.Text = text;
+        var common = 0;
+        while (common < _revealed.Length &&
+               common < text.Length &&
+               _revealed[common] == text[common])
+        {
+            common++;
+        }
+
+        // 悬浮条只显示最后 26 个字，窗口滚动时前缀会整段变掉；
+        // 变太多就直接跳过去，别让文字看起来在“倒带”。
+        if (common < _revealed.Length - 6)
+        {
+            _revealed = text;
+        }
+        else
+        {
+            _revealed = _revealed[..common];
+        }
+
+        _target = text;
+        Label.Text = _revealed;
+        _typeTimer.Start();
+
         Dots.Visibility = Visibility.Visible;
         if (!_timer.IsEnabled)
         {
@@ -143,9 +172,32 @@ public sealed partial class OverlayWindow : Window
         LogFramePixels();
     }
 
+    /// <summary>每个 tick 补 2 个字，追上最新文本。</summary>
+    private void TypeTick()
+    {
+        if (_revealed.Length >= _target.Length)
+        {
+            _typeTimer.Stop();
+            return;
+        }
+
+        var take = Math.Min(2, _target.Length - _revealed.Length);
+        _revealed = _target[..(_revealed.Length + take)];
+        Label.Text = _revealed;
+    }
+
+    /// <summary>状态类文字（正在聆听…、正在识别…）不做逐字动画。</summary>
+    private void SetStaticText(string text)
+    {
+        _typeTimer.Stop();
+        _target = text;
+        _revealed = text;
+        Label.Text = text;
+    }
+
     public void ShowMessage(string message)
     {
-        Label.Text = message;
+        SetStaticText(message);
         Dots.Visibility = Visibility.Collapsed;
         _timer.Stop();
         ShowOverlay();
@@ -174,6 +226,7 @@ public sealed partial class OverlayWindow : Window
     {
         _hideTimer?.Stop();
         _timer.Stop();
+        _typeTimer.Stop();
         foreach (var dot in _dots)
         {
             dot.Opacity = 0.3;

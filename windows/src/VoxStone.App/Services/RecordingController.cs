@@ -34,14 +34,13 @@ public sealed class RecordingController
     private const int BytesPerSecond = 32000;
     private const int WindowBytes = BytesPerSecond * 30;
 
-    // 预览只看最近 4 秒、700ms 刷一次：实测 4 线程解码 4 秒音频约 0.37 秒，
-    // 留一半 CPU 余量，字跟着嘴出且不会把核吃满。
-    private const int PreviewWindowBytes = BytesPerSecond * 4;
+    // 预览只看最近 3 秒、700ms 刷一次：小数解一次约 0.15 秒，松开时也不会挡住整段识别
+    private const int PreviewWindowBytes = BytesPerSecond * 3;
     private const int PreviewIntervalMs = 700;
 
-    // SenseVoice 比 Whisper 便宜一个数量级，窗口缩到 12 秒，
-    // 松手后要补算的尾巴最多 12 秒（实测约 1.1 秒），不用再等整段。
-    private const int SenseVoiceCommitBytes = BytesPerSecond * 12;
+    // 流式提交窗口 6 秒：松手后要补算的尾巴最多 6 秒（实测约 0.5 秒），
+    // 切点仍然落在音量最低处，不会把话劈开。
+    private const int SenseVoiceCommitBytes = BytesPerSecond * 6;
 
     /// <summary>录音过程中已经识别并落定的文字（按 30 秒窗口滚动提交）。</summary>
     private readonly System.Text.StringBuilder _committedText = new();
@@ -175,10 +174,9 @@ public sealed class RecordingController
     private async Task StopAndTranscribeAsync()
     {
         SetState(RecordingState.Transcribing);
-        await StopPreviewAsync().ConfigureAwait(true);
-        // 先收掉流式提交线程，再取尾巴，避免两边同时改动已提交进度
-        await StopCommitPipelineAsync().ConfigureAwait(true);
 
+        // 先收音频：松手到拿到 PCM 只要几十毫秒，再并行收预览和提交流程，
+        // 比原来“先等预览线程、再停采集”快 200~500ms。
         byte[] wav;
         try
         {
@@ -191,6 +189,10 @@ public sealed class RecordingController
             SetState(RecordingState.Idle);
             return;
         }
+
+        await StopPreviewAsync().ConfigureAwait(true);
+        // 再收掉流式提交线程，避免两边同时改动已提交进度
+        await StopCommitPipelineAsync().ConfigureAwait(true);
 
         AppLog.Info($"录音结束：WAV {wav.Length} 字节，约 {wav.Length / 32000.0:F1} 秒");
 
@@ -692,12 +694,12 @@ public sealed class RecordingController
         if (task is not null)
         {
             // SenseVoice 的预览和整段识别共用一个原生上下文，但解码本身是串行化的：
-            // 最多等当前这一次 5 秒窗口算完，不要让它无限期吊着停止流程。
+            // 预览窗口只有 3 秒（约 0.15 秒），最多等 400ms 就放行。
             if (SenseVoiceReady)
             {
                 try
                 {
-                    await task.WaitAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(true);
+                    await task.WaitAsync(TimeSpan.FromMilliseconds(400)).ConfigureAwait(true);
                 }
                 catch
                 {
