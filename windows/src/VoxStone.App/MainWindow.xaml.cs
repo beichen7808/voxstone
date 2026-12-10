@@ -364,7 +364,7 @@ public sealed partial class MainWindow : Window
 
             var gesture = new HotkeyGesture(modifiers, (uint)args.Key);
             var text = gesture.ToString();
-            if (!HotkeyGesture.TryParse(text, out _))
+            if (!HotkeyGesture.TryParse(text, out var parsed) || parsed != gesture)
             {
                 hint.Text = "这个键暂时不支持，换一个试试。";
                 candidate = null;
