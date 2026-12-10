@@ -283,7 +283,7 @@ public sealed partial class OverlayWindow : Window
                 _acrylicConfig = new SystemBackdropConfiguration
                 {
                     IsInputActive = true,
-                    Theme = ElementTheme.Dark,
+                    Theme = SystemBackdropTheme.Dark,
                 };
                 _acrylicController = new DesktopAcrylicController();
                 _acrylicController.SetSystemBackdropConfiguration(_acrylicConfig);
