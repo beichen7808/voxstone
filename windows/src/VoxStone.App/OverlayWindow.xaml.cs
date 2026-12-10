@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -12,6 +13,7 @@ using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
+using WinRT;
 using WinRT.Interop;
 
 namespace VoxStone.App;
@@ -28,6 +30,8 @@ public sealed partial class OverlayWindow : Window
     private float _level;
     private int _diagnosticCaptures;
     private int _framePixelLogs;
+    private DesktopAcrylicController? _acrylicController;
+    private SystemBackdropConfiguration? _acrylicConfig;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -46,12 +50,6 @@ public sealed partial class OverlayWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetDC(IntPtr hwnd);
@@ -84,9 +82,11 @@ public sealed partial class OverlayWindow : Window
         var width = (int)(440 * scale);
         var height = (int)Math.Round(64 * scale);
         AppWindow.Resize(new SizeInt32(width, height));
-        SystemBackdrop = new DesktopAcrylicBackdrop();
 
-        // 深色模式 + 圆角：让磨砂背景本身变成深色，圆角外那圈不再泛白
+        // 磨砂必须是深色的：默认磨砂跟随系统浅色主题，胶囊圆角外那圈会发白。
+        EnableDarkAcrylic(hwnd);
+
+        // 系统圆角，让窗口外框也跟着收一点
         var dark = 1;
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
         var corner = 2;
@@ -104,6 +104,12 @@ public sealed partial class OverlayWindow : Window
         _dots = new[] { Dot1, Dot2, Dot3, Dot4, Dot5, Dot6, Dot7, Dot8, Dot9 };
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => Tick();
+
+        Closed += (_, _) =>
+        {
+            _acrylicController?.Dispose();
+            _acrylicController = null;
+        };
     }
 
     /// <summary>点了悬浮条上的「停止」按钮。</summary>
@@ -262,44 +268,38 @@ public sealed partial class OverlayWindow : Window
     {
         PositionBottomCenter();
         AppWindow.Show(false);
-        ApplyCapsuleRegion();
     }
 
     /// <summary>
-    /// 把窗口裁成真正的胶囊：WinUI 3 的窗口外框（不可见的缩放边）在 125% 缩放下
-    /// 会露出一圈浅色磨砂，看着就是“整圈白框”。裁掉外框后只剩胶囊本身。
-    /// 目录里放 noregion.flag 可以关闭裁切（兜底排查用）。
+    /// 用深色磨砂：默认的 DesktopAcrylicBackdrop 跟随系统浅色主题，
+    /// 胶囊圆角外露出的那圈磨砂就是白的。这里显式指定深色主题。
     /// </summary>
-    private void ApplyCapsuleRegion()
+    private void EnableDarkAcrylic(IntPtr hwnd)
     {
-        if (File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "noregion.flag")))
+        try
         {
-            return;
+            if (DesktopAcrylicController.IsSupported())
+            {
+                _acrylicConfig = new SystemBackdropConfiguration
+                {
+                    IsInputActive = true,
+                    Theme = ElementTheme.Dark,
+                };
+                _acrylicController = new DesktopAcrylicController();
+                _acrylicController.SetSystemBackdropConfiguration(_acrylicConfig);
+                _acrylicController.AddSystemBackdropTarget(this.As<ICompositionSupportsSystemBackdrop>());
+                AppLog.Info("悬浮条使用深色磨砂背景");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"深色磨砂失败，回退系统磨砂：{ex.Message}");
+            _acrylicController?.Dispose();
+            _acrylicController = null;
         }
 
-        var hwnd = WindowNative.GetWindowHandle(this);
-        if (!GetWindowRect(hwnd, out var rect))
-        {
-            AppLog.Warn("胶囊裁切跳过：GetWindowRect 失败");
-            return;
-        }
-
-        var width = rect.Right - rect.Left;
-        var height = rect.Bottom - rect.Top;
-        if (width < 100 || height < 24)
-        {
-            AppLog.Warn($"胶囊裁切跳过：窗口 {width}x{height}");
-            return;
-        }
-
-        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
-        if (region == IntPtr.Zero || SetWindowRgn(hwnd, region, true) == 0)
-        {
-            AppLog.Warn($"胶囊裁切失败：{width}x{height}");
-            return;
-        }
-
-        AppLog.Info($"胶囊裁切：{width}x{height}，圆角 {height}");
+        SystemBackdrop = new DesktopAcrylicBackdrop();
     }
 
     /// <summary>把窗口四个位置的屏幕像素记到日志，用来确认那圈白框有没有真的消失。</summary>
