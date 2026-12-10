@@ -115,23 +115,26 @@
                 <StackPanel Spacing="6">
                     <TextBlock Text="识别引擎" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="EngineText" Opacity="0.85" TextWrapping="Wrap" />
-                    <TextBlock
-                        Text="备用模型（本地 Whisper，仅在 SenseVoice 不可用时才启用）"
-                        Opacity="0.65"
-                        TextWrapping="Wrap" />
-                    <ComboBox
-                        x:Name="ModelCombo"
-                        HorizontalAlignment="Stretch"
-                        SelectionChanged="ModelCombo_SelectionChanged" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button x:Name="DownloadButton" Content="下载模型" Click="DownloadButton_Click" />
-                        <ProgressBar
-                            x:Name="DownloadProgress"
-                            Width="260"
-                            VerticalAlignment="Center"
-                            Visibility="Collapsed" />
+                    <!-- SenseVoice 就绪时整组收起：这几个 Whisper 档位会让人以为还在用旧模型 -->
+                    <StackPanel x:Name="WhisperFallbackPanel" Spacing="6">
+                        <TextBlock
+                            Text="备用模型（本地 Whisper，仅在 SenseVoice 不可用时才启用）"
+                            Opacity="0.65"
+                            TextWrapping="Wrap" />
+                        <ComboBox
+                            x:Name="ModelCombo"
+                            HorizontalAlignment="Stretch"
+                            SelectionChanged="ModelCombo_SelectionChanged" />
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button x:Name="DownloadButton" Content="下载模型" Click="DownloadButton_Click" />
+                            <ProgressBar
+                                x:Name="DownloadProgress"
+                                Width="260"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed" />
+                        </StackPanel>
+                        <TextBlock x:Name="ModelStatusText" Opacity="0.65" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock x:Name="ModelStatusText" Opacity="0.65" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <StackPanel Spacing="6">

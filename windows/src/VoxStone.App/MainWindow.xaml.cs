@@ -268,14 +268,6 @@ public sealed partial class MainWindow : Window
 
     private void RefreshModelStatus()
     {
-        if (ModelCombo.SelectedItem is not WhisperModelInfo model)
-        {
-            return;
-        }
-
-        var available = _app.Whisper.IsModelAvailable(model.FileName);
-        DownloadButton.IsEnabled = !available;
-
         // SenseVoice 是主引擎，这里的 Whisper 档位只是模型缺失时的备用，不下载也能正常用
         var senseReady = false;
         try
@@ -287,9 +279,21 @@ public sealed partial class MainWindow : Window
             // 托管程序集没跟上时不能把整个窗口带崩，退化成 Whisper 状态显示
             AppLog.Warn($"读取 SenseVoice 状态失败：{ex.Message}");
         }
+
         EngineText.Text = senseReady
             ? $"SenseVoice（已就绪）· {_app.SenseVoice.ModelDirectory}"
             : "Whisper（SenseVoice 未就绪，临时回退）";
+
+        // SenseVoice 就绪时把 Whisper 档位整组收起来，避免误以为还在用旧模型
+        WhisperFallbackPanel.Visibility = senseReady ? Visibility.Collapsed : Visibility.Visible;
+
+        if (ModelCombo.SelectedItem is not WhisperModelInfo model)
+        {
+            return;
+        }
+
+        var available = _app.Whisper.IsModelAvailable(model.FileName);
+        DownloadButton.IsEnabled = !available;
 
         if (senseReady)
         {
