@@ -11,6 +11,12 @@ public static class Win32
 {
     public const int WM_HOTKEY = 0x0312;
     public const int WM_CLOSE = 0x0010;
+    public const uint WM_NULL = 0x0000;
+
+    public const uint MF_STRING = 0x0000;
+    public const uint TPM_RETURNCMD = 0x0100;
+    public const uint TPM_RIGHTBUTTON = 0x0002;
+    public const uint TPM_NONOTIFY = 0x0080;
 
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
@@ -180,6 +186,63 @@ public static class Win32
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string lpNewItem);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int TrackPopupMenuEx(
+        IntPtr hMenu, uint uFlags, int x, int y, IntPtr hWnd, IntPtr lptpm);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyMenu(IntPtr hMenu);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    /// <summary>
+    /// 用原生 Win32 菜单弹出托盘右键菜单，返回被点中的序号（从 1 开始）；取消返回 0。
+    /// 不用 WinUI 的 MenuFlyout：它在无激活的托盘窗口里常常不派发点击事件。
+    /// </summary>
+    public static int ShowPopupMenu(IntPtr owner, IReadOnlyList<string> items)
+    {
+        if (!OperatingSystem.IsWindows() || owner == IntPtr.Zero || items.Count == 0)
+        {
+            return 0;
+        }
+
+        var menu = CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+        {
+            return 0;
+        }
+
+        try
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                AppendMenuW(menu, MF_STRING, (UIntPtr)(i + 1), items[i]);
+            }
+
+            GetCursorPos(out var point);
+            SetForegroundWindow(owner);
+            var command = TrackPopupMenuEx(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                point.X, point.Y, owner, IntPtr.Zero);
+
+            // 菜单关闭后补一条空消息，避免菜单残留在屏幕上。
+            PostMessageW(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            return command;
+        }
+        finally
+        {
+            DestroyMenu(menu);
+        }
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool OpenClipboard(IntPtr hWndNewOwner);

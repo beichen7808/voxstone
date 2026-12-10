@@ -20,6 +20,8 @@ public partial class App : Application
     private OverlayWindow? _overlay;
     private DispatcherQueue _dispatcherQueue = null!;
     private DateTime _messageUntilUtc;
+    private IntPtr _trayMenuWindow;
+    private Win32.WndProcDelegate? _trayMenuProc;
 
     public static App Instance => (App)Current;
 
@@ -159,41 +161,13 @@ public partial class App : Application
 
     private void CreateTrayIcon()
     {
-        var menu = new MenuFlyout();
-
-        var settingsItem = new MenuFlyoutItem { Text = "设置…" };
-        settingsItem.Click += (_, _) =>
-        {
-            AppLog.Info("托盘菜单：设置");
-            ShowSettings();
-        };
-
-        var recordItem = new MenuFlyoutItem { Text = "开始 / 停止录音" };
-        recordItem.Click += (_, _) =>
-        {
-            AppLog.Info("托盘菜单：开始/停止录音");
-            _ = Controller.ToggleAsync();
-        };
-
-        var quitItem = new MenuFlyoutItem { Text = "退出" };
-        quitItem.Click += (_, _) =>
-        {
-            AppLog.Info("托盘菜单：退出");
-            Quit();
-        };
-
-        menu.Items.Add(settingsItem);
-        menu.Items.Add(recordItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(quitItem);
-
         _trayIcon = new TaskbarIcon
         {
             ToolTipText = "语砚 VoxStone",
             IconSource = new BitmapImage(new Uri("ms-appx:///Assets/tray.ico")),
-            ContextFlyout = menu,
             NoLeftClickDelay = true,
             LeftClickCommand = new RelayCommand(ShowSettings),
+            RightClickCommand = new RelayCommand(ShowTrayMenu),
         };
 
         try
@@ -205,6 +179,61 @@ public partial class App : Application
         {
             AppLog.Error("创建托盘图标失败", ex);
         }
+    }
+
+    /// <summary>托盘右键菜单用原生 Win32 弹出，WinUI 的 MenuFlyout 在托盘窗口里点不动。</summary>
+    private void ShowTrayMenu()
+    {
+        var owner = EnsureTrayMenuWindow();
+        if (owner == IntPtr.Zero)
+        {
+            AppLog.Warn("托盘菜单窗口创建失败");
+            return;
+        }
+
+        var choice = Win32.ShowPopupMenu(owner, new[] { "设置…", "开始 / 停止录音", "退出" });
+        AppLog.Info($"托盘菜单选择：{choice}");
+
+        switch (choice)
+        {
+            case 1:
+                ShowSettings();
+                break;
+            case 2:
+                _ = Controller.ToggleAsync();
+                break;
+            case 3:
+                Quit();
+                break;
+        }
+    }
+
+    private IntPtr EnsureTrayMenuWindow()
+    {
+        if (_trayMenuWindow != IntPtr.Zero)
+        {
+            return _trayMenuWindow;
+        }
+
+        const string className = "VoxStoneTrayMenu";
+        var instance = Win32.GetModuleHandleW(null);
+        _trayMenuProc = (hwnd, msg, wParam, lParam) => Win32.DefWindowProcW(hwnd, msg, wParam, lParam);
+
+        var windowClass = new Win32.WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32.WNDCLASSEX>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_trayMenuProc),
+            hInstance = instance,
+            lpszClassName = className,
+        };
+
+        Win32.RegisterClassExW(ref windowClass);
+        _trayMenuWindow = Win32.CreateWindowExW(
+            0, className, string.Empty, 0,
+            0, 0, 0, 0,
+            IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+
+        return _trayMenuWindow;
     }
 
     private void RegisterHotkey()
