@@ -96,8 +96,9 @@ jobs:
             ${{ github.workspace }}/publish/VoxStone.App.pdb
             ${{ github.workspace }}/publish/VoxStone.Core.dll
             ${{ github.workspace }}/publish/VoxStone.Core.pdb
+            ${{ github.workspace }}/publish/sherpa-onnx.dll
             ${{ github.workspace }}/publish/sherpa-onnx-c-api.dll
-            ${{ github.workspace }}/publish/sherpa-onnx-c-api.pdb
+            ${{ github.workspace }}/publish/Microsoft.ML.OnnxRuntime.dll
           if-no-files-found: error
 
       - name: Upload artifact
