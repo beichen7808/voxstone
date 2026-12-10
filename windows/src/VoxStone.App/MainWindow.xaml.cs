@@ -277,7 +277,16 @@ public sealed partial class MainWindow : Window
         DownloadButton.IsEnabled = !available;
 
         // SenseVoice 是主引擎，这里的 Whisper 档位只是模型缺失时的备用，不下载也能正常用
-        var senseReady = _app.SenseVoice.IsLoaded;
+        var senseReady = false;
+        try
+        {
+            senseReady = _app.SenseVoice.IsLoaded;
+        }
+        catch (Exception ex)
+        {
+            // 托管程序集没跟上时不能把整个窗口带崩，退化成 Whisper 状态显示
+            AppLog.Warn($"读取 SenseVoice 状态失败：{ex.Message}");
+        }
         if (senseReady)
         {
             ModelStatusText.Text = available

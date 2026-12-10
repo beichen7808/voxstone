@@ -28,6 +28,7 @@ public sealed class RecordingController
     private CancellationTokenSource? _previewCts;
     private Task? _previewTask;
     private string _lastPartial = string.Empty;
+    private bool _senseVoiceBroken;
 
     // 16 kHz / 16-bit / 单声道：1 秒 = 32000 字节；Whisper 内部窗口固定 30 秒
     private const int BytesPerSecond = 32000;
@@ -91,7 +92,29 @@ public sealed class RecordingController
     public RecordingState State { get; private set; } = RecordingState.Idle;
 
     /// <summary>SenseVoice 模型就绪时它就是主引擎，Whisper 只做兜底。</summary>
-    private bool SenseVoiceReady => _senseVoice is { IsLoaded: true };
+    private bool SenseVoiceReady
+    {
+        get
+        {
+            if (_senseVoiceBroken)
+            {
+                return false;
+            }
+
+            try
+            {
+                return _senseVoice is { IsLoaded: true };
+            }
+            catch (Exception ex)
+            {
+                // 托管程序集缺失时（比如只换了 dll 没换 deps.json）这里会抛，
+                // 不能让它把整个 App 带走，直接退回 Whisper。
+                _senseVoiceBroken = true;
+                AppLog.Warn($"SenseVoice 不可用，本次回退 Whisper：{ex.Message}");
+                return false;
+            }
+        }
+    }
 
     public async Task ToggleAsync()
     {
