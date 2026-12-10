@@ -31,11 +31,8 @@ public sealed partial class OverlayWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     public OverlayWindow()
     {
@@ -61,9 +58,11 @@ public sealed partial class OverlayWindow : Window
         AppWindow.Resize(new SizeInt32(width, height));
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
-        // 把窗口本身裁成胶囊：否则圆角外面那圈磨砂背景会露出白边
-        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height);
-        SetWindowRgn(hwnd, region, true);
+        // 深色模式 + 圆角：让磨砂背景本身变成深色，圆角外那圈不再泛白
+        var dark = 1;
+        DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        var corner = 2;
+        DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
 
         var extendedStyle = Win32.GetWindowLongPtrW(hwnd, Win32.GWL_EXSTYLE).ToInt64();
         Win32.SetWindowLongPtrW(
