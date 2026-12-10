@@ -33,14 +33,14 @@ public sealed class RecordingController
     private const int BytesPerSecond = 32000;
     private const int WindowBytes = BytesPerSecond * 30;
 
-    // 预览只看最近 5 秒、600ms 刷一次：SenseVoice 解 5 秒约 0.5 秒，
-    // 和 Mac 版的 700ms 节奏基本一致，字是跟着嘴出的。
-    private const int PreviewWindowBytes = BytesPerSecond * 5;
-    private const int PreviewIntervalMs = 600;
+    // 预览只看最近 4 秒、700ms 刷一次：实测 4 线程解码 4 秒音频约 0.37 秒，
+    // 留一半 CPU 余量，字跟着嘴出且不会把核吃满。
+    private const int PreviewWindowBytes = BytesPerSecond * 4;
+    private const int PreviewIntervalMs = 700;
 
-    // SenseVoice 比 Whisper 便宜一个数量级，窗口缩到 15 秒，
-    // 松手后要补算的尾巴最多 15 秒（约 1.5 秒），不用再等整段。
-    private const int SenseVoiceCommitBytes = BytesPerSecond * 15;
+    // SenseVoice 比 Whisper 便宜一个数量级，窗口缩到 12 秒，
+    // 松手后要补算的尾巴最多 12 秒（实测约 1.1 秒），不用再等整段。
+    private const int SenseVoiceCommitBytes = BytesPerSecond * 12;
 
     /// <summary>录音过程中已经识别并落定的文字（按 30 秒窗口滚动提交）。</summary>
     private readonly System.Text.StringBuilder _committedText = new();

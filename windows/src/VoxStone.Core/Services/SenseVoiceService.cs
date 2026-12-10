@@ -210,8 +210,12 @@ public sealed class SenseVoiceService : IDisposable
 
         if (threads <= 0)
         {
-            // 和 Whisper 一样留两个核给界面与预览
-            threads = Math.Clamp(Environment.ProcessorCount - 2, 4, 8);
+            // 实测（i5-13420H，4P+4E，12 线程）同一段 9.07 秒音频：
+            //   ～2 线程 1275ms、3 线程 944ms、4 线程 832ms、5 线程 790ms、
+            //   6 线程 922ms、8 线程 2030ms、12 线程 4174ms
+            // 超过物理大核数量后线程互相抢核，慢一倍以上。按逻辑核数的三分之一估大核，
+            // 再夹在 3~5，避免又回到“线程越多越慢”。
+            threads = Math.Clamp(Environment.ProcessorCount / 3, 3, 5);
         }
 
         await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
