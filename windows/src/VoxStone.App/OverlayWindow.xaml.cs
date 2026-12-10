@@ -36,9 +36,10 @@ public sealed partial class OverlayWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        // 固定尺寸 + 内容居中：不再在录音过程中改窗口大小。
+        // 窗口固定成一个足够大的透明画布，内容居中：录音过程中不再改窗口尺寸。
         // 分层亚克力窗口在 NOACTIVATE 状态下改尺寸后新区域常常不重绘，实时文字就会“看不见”。
-        AppWindow.Resize(new SizeInt32(560, 116));
+        // 鼠标穿透，所以多出来的透明区域不会挡住点击。
+        AppWindow.Resize(new SizeInt32(720, 220));
 
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
@@ -92,7 +93,10 @@ public sealed partial class OverlayWindow : Window
         PartialText.Visibility = Visibility.Visible;
         SetExpanded(true);
         ShowOverlay();
-        AppLog.Info($"悬浮条显示实时文字：{text.Length} 字符，窗口 {AppWindow.Size.Width}x{AppWindow.Size.Height}");
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        AppLog.Info(
+            $"悬浮条显示实时文字：{text.Length} 字符，窗口 {AppWindow.Size.Width}x{AppWindow.Size.Height}，" +
+            $"缩放 {scale:F2}，胶囊高 {Pill.ActualHeight:F0}，文字高 {PartialText.ActualHeight:F0}");
     }
 
     public void ShowMessage(string message)
@@ -178,6 +182,6 @@ public sealed partial class OverlayWindow : Window
 
         AppWindow.Move(new PointInt32(
             workArea.X + (workArea.Width - size.Width) / 2,
-            workArea.Y + workArea.Height - size.Height - 110));
+            workArea.Y + workArea.Height - size.Height - 38));
     }
 }
