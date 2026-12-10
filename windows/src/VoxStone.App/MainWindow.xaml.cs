@@ -1,8 +1,13 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using VoxStone.Core.Models;
+using VoxStone.Core.Native;
 using VoxStone.Core.Services;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace VoxStone.App;
 
@@ -304,4 +309,123 @@ public sealed partial class MainWindow : Window
     {
         _app.Quit();
     }
+
+    private async void HotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        var captured = new TextBox
+        {
+            IsReadOnly = true,
+            PlaceholderText = "点这里，然后按下想用的组合键",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 16,
+        };
+
+        var hint = new TextBlock
+        {
+            Text = "需要至少一个修饰键：Ctrl / Alt / Shift / Win。",
+            Opacity = 0.65,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(captured);
+        panel.Children.Add(hint);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            Title = "修改全局快捷键",
+            Content = panel,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
+        };
+
+        HotkeyGesture? candidate = null;
+
+        captured.PreviewKeyDown += (_, args) =>
+        {
+            args.Handled = true;
+
+            if (IsModifierKey(args.Key))
+            {
+                return;
+            }
+
+            var modifiers = CurrentModifiers();
+            if (modifiers == 0)
+            {
+                hint.Text = "至少要按住 Ctrl / Alt / Shift / Win 之一。";
+                candidate = null;
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            var gesture = new HotkeyGesture(modifiers, (uint)args.Key);
+            var text = gesture.ToString();
+            if (!HotkeyGesture.TryParse(text, out _))
+            {
+                hint.Text = "这个键暂时不支持，换一个试试。";
+                candidate = null;
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            candidate = gesture;
+            captured.Text = text;
+            hint.Text = "需要至少一个修饰键：Ctrl / Alt / Shift / Win。";
+            dialog.IsPrimaryButtonEnabled = true;
+        };
+
+        dialog.Opened += (_, _) => captured.Focus(FocusState.Programmatic);
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || candidate is null)
+        {
+            return;
+        }
+
+        if (_app.TryApplyHotkey(candidate.Value, out var error))
+        {
+            HotkeyText.Text = candidate.Value.ToString();
+            ShowStatus("全局快捷键已更新为 " + candidate.Value, InfoBarSeverity.Success);
+        }
+        else
+        {
+            ShowStatus(error, InfoBarSeverity.Error);
+        }
+    }
+
+    private static bool IsModifierKey(VirtualKey key) =>
+        key is VirtualKey.Control or VirtualKey.Menu or VirtualKey.Shift
+            or VirtualKey.LeftWindows or VirtualKey.RightWindows;
+
+    private static uint CurrentModifiers()
+    {
+        uint modifiers = 0;
+        if (IsKeyDown(VirtualKey.Control))
+        {
+            modifiers |= Win32.MOD_CONTROL;
+        }
+
+        if (IsKeyDown(VirtualKey.Menu))
+        {
+            modifiers |= Win32.MOD_ALT;
+        }
+
+        if (IsKeyDown(VirtualKey.Shift))
+        {
+            modifiers |= Win32.MOD_SHIFT;
+        }
+
+        if (IsKeyDown(VirtualKey.LeftWindows) || IsKeyDown(VirtualKey.RightWindows))
+        {
+            modifiers |= Win32.MOD_WIN;
+        }
+
+        return modifiers;
+    }
+
+    private static bool IsKeyDown(VirtualKey key) =>
+        (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
 }

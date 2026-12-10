@@ -216,6 +216,11 @@ public partial class App : Application
             SettingsStore.Save(Settings);
         }
 
+        StartHotkey(gesture);
+    }
+
+    private bool StartHotkey(HotkeyGesture gesture)
+    {
         _hotkey = new HotkeyService();
         _hotkey.HotkeyPressed += (_, _) => _dispatcherQueue.TryEnqueue(() => _ = Controller.ToggleAsync());
         AppLog.Info($"注册全局快捷键：{gesture}");
@@ -224,11 +229,44 @@ public partial class App : Application
         {
             HotkeyError = $"全局快捷键 {gesture} 注册失败（可能被其他程序占用，错误码 {_hotkey.LastError}）。";
             AppLog.Error(HotkeyError);
+            _hotkey.Dispose();
+            _hotkey = null;
+            return false;
         }
-        else
+
+        HotkeyError = null;
+        AppLog.Info("全局快捷键注册成功");
+        return true;
+    }
+
+    /// <summary>更换全局快捷键；注册失败时自动恢复原来的组合。</summary>
+    public bool TryApplyHotkey(HotkeyGesture gesture, out string error)
+    {
+        error = string.Empty;
+
+        if (HotkeyGesture.TryParse(Settings.Hotkey, out var current) && current == gesture)
         {
-            AppLog.Info("全局快捷键注册成功");
+            return true;
         }
+
+        var previous = Settings.Hotkey;
+        _hotkey?.Dispose();
+        _hotkey = null;
+
+        if (StartHotkey(gesture))
+        {
+            Settings.Hotkey = gesture.ToString();
+            SettingsStore.Save(Settings);
+            return true;
+        }
+
+        error = HotkeyError ?? "快捷键注册失败。";
+        if (HotkeyGesture.TryParse(previous, out var fallback))
+        {
+            StartHotkey(fallback);
+        }
+
+        return false;
     }
 
     private void PreloadModel()

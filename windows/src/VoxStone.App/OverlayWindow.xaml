@@ -6,6 +6,8 @@
     <Grid Background="Transparent">
         <Border
             x:Name="Pill"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
             Background="Transparent"
             BorderBrush="#33FFFFFF"
             BorderThickness="1"

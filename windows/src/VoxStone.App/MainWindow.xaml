@@ -102,9 +102,12 @@
 
                 <StackPanel Spacing="6">
                     <TextBlock Text="全局快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="HotkeyText" FontFamily="Consolas" FontSize="16" />
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <TextBlock x:Name="HotkeyText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" />
+                        <Button x:Name="HotkeyButton" Content="修改" Click="HotkeyButton_Click" />
+                    </StackPanel>
                     <TextBlock
-                        Text="默认 Ctrl+Alt+K：按一次开始录音，再按一次结束并把识别结果输入到当前窗口。"
+                        Text="按一次开始录音，再按一次结束并把识别结果输入到当前窗口。"
                         Opacity="0.65"
                         TextWrapping="Wrap" />
                 </StackPanel>

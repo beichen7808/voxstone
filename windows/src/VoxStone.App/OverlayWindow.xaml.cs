@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using VoxStone.Core.Native;
+using VoxStone.Core.Services;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -35,7 +36,9 @@ public sealed partial class OverlayWindow : Window
         presenter.IsMinimizable = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        AppWindow.Resize(new SizeInt32(288, 76));
+        // 固定尺寸 + 内容居中：不再在录音过程中改窗口大小。
+        // 分层亚克力窗口在 NOACTIVATE 状态下改尺寸后新区域常常不重绘，实时文字就会“看不见”。
+        AppWindow.Resize(new SizeInt32(560, 116));
 
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
@@ -44,7 +47,7 @@ public sealed partial class OverlayWindow : Window
         Win32.SetWindowLongPtrW(
             hwnd,
             Win32.GWL_EXSTYLE,
-            new IntPtr(extendedStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW));
+            new IntPtr(extendedStyle | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TRANSPARENT));
 
         var rounded = 2; // DWMWCP_ROUND
         Win32.DwmSetWindowAttribute(hwnd, 33, ref rounded, sizeof(int));
@@ -89,6 +92,7 @@ public sealed partial class OverlayWindow : Window
         PartialText.Visibility = Visibility.Visible;
         SetExpanded(true);
         ShowOverlay();
+        AppLog.Info($"悬浮条显示实时文字：{text.Length} 字符，窗口 {AppWindow.Size.Width}x{AppWindow.Size.Height}");
     }
 
     public void ShowMessage(string message)
@@ -157,16 +161,12 @@ public sealed partial class OverlayWindow : Window
         AppWindow.Show(false);
     }
 
-    /// <summary>有实时文字时把悬浮条加宽加高，收起时恢复成胶囊尺寸。</summary>
+    /// <summary>有实时文字时展开成两行，收起时恢复成单行胶囊。窗口尺寸固定，只切换内容。</summary>
     private void SetExpanded(bool expanded)
     {
-        if (_expanded == expanded)
-        {
-            return;
-        }
-
         _expanded = expanded;
-        AppWindow.Resize(expanded ? new SizeInt32(560, 116) : new SizeInt32(288, 76));
+        Pill.HorizontalAlignment = HorizontalAlignment.Center;
+        Pill.VerticalAlignment = VerticalAlignment.Center;
         PositionBottomCenter();
     }
 
