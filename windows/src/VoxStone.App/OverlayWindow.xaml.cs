@@ -163,7 +163,8 @@ public sealed partial class OverlayWindow : Window
     /// </summary>
     private async Task CaptureForDiagnosticsAsync()
     {
-        if (_diagnosticCaptures >= 3 || !File.Exists(Path.Combine(AppContext.BaseDirectory, "capture.flag")))
+        if (_diagnosticCaptures >= 3 ||
+            !File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "capture.flag")))
         {
             return;
         }
@@ -181,10 +182,10 @@ public sealed partial class OverlayWindow : Window
                 reader.ReadBytes(bytes);
             }
 
-            var directory = Path.Combine(
+            var directory = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VoxStone", "logs");
             Directory.CreateDirectory(directory);
-            var file = Path.Combine(directory, $"overlay-{DateTime.Now:HHmmss}-{index}.png");
+            var file = System.IO.Path.Combine(directory, $"overlay-{DateTime.Now:HHmmss}-{index}.png");
 
             File.WriteAllBytes(file, Array.Empty<byte>());
             using var stream = await FileRandomAccessStream.OpenAsync(file, FileAccessMode.ReadWrite);
