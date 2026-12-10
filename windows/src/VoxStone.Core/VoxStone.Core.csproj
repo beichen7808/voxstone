@@ -7,7 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
+    <!-- 标点模型用的 ORT：必须和 sherpa-onnx 自带的原生 onnxruntime 同一代（API 28），
+         否则两个包各自带一份同名 onnxruntime.dll，谁覆盖谁都会让另一方加载失败。 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.28.0" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />

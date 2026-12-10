@@ -143,17 +143,37 @@ public sealed class SenseVoiceService : IDisposable
         var temp = target + ".download";
         AppLog.Info($"下载 {target} <- {url}");
 
+        // 239MB 在国内链路上经常几十兆就断，断点续传能省下一次重来
+        var existing = File.Exists(temp) ? new FileInfo(temp).Length : 0;
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (existing > 0)
+        {
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+        }
+
         using var response = await Http
-            .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
+
+        if (existing > 0 && response.StatusCode != System.Net.HttpStatusCode.PartialContent)
+        {
+            // 服务器不认 Range，只能从头下
+            existing = 0;
+        }
+
         response.EnsureSuccessStatusCode();
 
-        long received = 0;
+        long received = existing;
         await using (var source = await response.Content
             .ReadAsStreamAsync(cancellationToken)
             .ConfigureAwait(false))
         await using (var destination = new FileStream(
-            temp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            temp,
+            existing > 0 ? FileMode.Append : FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            81920,
+            useAsync: true))
         {
             var buffer = new byte[81920];
             int read;
@@ -246,23 +266,26 @@ public sealed class SenseVoiceService : IDisposable
     }
 
     /// <summary>空跑一次，把模型页表和线程池都热起来。</summary>
-    public async Task WarmupAsync(CancellationToken cancellationToken = default)
+    public Task WarmupAsync(CancellationToken cancellationToken = default)
     {
         if (_recognizer is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        try
+        return Task.Run(() =>
         {
-            TranscribePcm(new byte[32000]);
-            AppLog.Info($"SenseVoice 预热完成：{watch.ElapsedMilliseconds} ms");
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn($"SenseVoice 预热失败：{ex.Message}");
-        }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                TranscribePcm(new byte[32000]);
+                AppLog.Info($"SenseVoice 预热完成：{watch.ElapsedMilliseconds} ms");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"SenseVoice 预热失败：{ex.Message}");
+            }
+        }, cancellationToken);
     }
 
     /// <summary>转写 WAV（跳过 44 字节文件头）。</summary>

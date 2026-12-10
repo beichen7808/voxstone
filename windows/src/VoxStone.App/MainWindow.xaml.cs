@@ -276,6 +276,16 @@ public sealed partial class MainWindow : Window
         var available = _app.Whisper.IsModelAvailable(model.FileName);
         DownloadButton.IsEnabled = !available;
 
+        // SenseVoice 是主引擎，这里的 Whisper 档位只是模型缺失时的备用，不下载也能正常用
+        var senseReady = _app.SenseVoice.IsLoaded;
+        if (senseReady)
+        {
+            ModelStatusText.Text = available
+                ? "识别引擎：SenseVoice（已就绪）。这个 Whisper 模型仅作备用。"
+                : "识别引擎：SenseVoice（已就绪）。Whisper 模型可以不下载。";
+            return;
+        }
+
         if (!available)
         {
             ModelStatusText.Text = $"尚未下载（约 {model.ApproxBytes / 1024 / 1024} MB）。";
