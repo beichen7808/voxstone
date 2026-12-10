@@ -61,6 +61,9 @@ public partial class App : Application
         InitializeComponent();
 
         AppLog.Info($"App 启动：版本 {typeof(App).Assembly.GetName().Version}，OS {Environment.OSVersion.VersionString}，架构 {RuntimeInformation.ProcessArchitecture}");
+        AppLog.Info(
+            "Windows 构建：Vulkan 实验版，GPU 后端文件=" +
+            (File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "ggml-vulkan-whisper.dll")) ? "存在" : "缺失"));
         UnhandledException += (_, e) => AppLog.Error("WinUI 未处理异常", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             AppLog.Error("AppDomain 未处理异常", e.ExceptionObject as Exception);
