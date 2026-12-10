@@ -28,6 +28,12 @@ public sealed class WhisperService : IDisposable
     private WhisperProcessor? _processor;
     private string? _loadedPath;
 
+    /// <summary>
+    /// 进程内所有 Whisper 实例共用：原生 whisper_init 在 Vulkan 后端上并发调用会崩，
+    /// 主模型和预览模型必须一个一个建。
+    /// </summary>
+    private static readonly SemaphoreSlim NativeInitGate = new(1, 1);
+
     public WhisperService(string? modelDirectory = null)
     {
         ModelDirectory = modelDirectory ?? Path.Combine(
@@ -37,6 +43,9 @@ public sealed class WhisperService : IDisposable
     }
 
     public string ModelDirectory { get; }
+
+    /// <summary>强制走 CPU 后端：排查 Vulkan 问题、跑自测时用。</summary>
+    public static bool ForceCpuBackend { get; set; }
 
     public bool IsLoaded => _processor is not null;
 
@@ -192,52 +201,63 @@ public sealed class WhisperService : IDisposable
                 _factory?.Dispose();
                 _factory = null;
 
-                // Vulkan 实验包：原生库在 runtimes\vulkan\win-x64，默认加载器只找 win-x64，
-                // 必须显式指定顺序，否则永远走 CPU。
-                var vulkanDll = Path.Combine(
-                    AppContext.BaseDirectory, "runtimes", "vulkan", "win-x64", "ggml-vulkan-whisper.dll");
-                if (File.Exists(vulkanDll))
-                {
-                    Whisper.net.LibraryLoader.RuntimeOptions.RuntimeLibraryOrder =
-                        new List<Whisper.net.LibraryLoader.RuntimeLibrary>
-                        {
-                            Whisper.net.LibraryLoader.RuntimeLibrary.Vulkan,
-                            Whisper.net.LibraryLoader.RuntimeLibrary.Cpu,
-                        };
-                }
-
-                var factory = WhisperFactory.FromPath(path);
+                // ggml 的 Vulkan 设备初始化不是线程安全的：主模型和预览模型同时
+                // whisper_init_from_file 时，第二个会直接踩空内存（0xC0000005 崩溃）。
+                // 模型越小读文件越快，这个窗口越容易撞上，所以必须全局串行。
+                NativeInitGate.Wait();
                 try
                 {
-                    var builder = factory.CreateBuilder()
-                        .WithLanguage(languageToUse)
-                        .WithThreads(threads)
-                        // 关闭温度回退：回退容易在静音段进入“复读/编造”的死循环
-                        .WithTemperature(0)
-                        .WithTemperatureInc(0f)
-                        .WithNoSpeechThreshold(0.6f);
-
-                    if (languageToUse.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                    // Vulkan 包：原生库在 runtimes\vulkan\win-x64，默认加载器只找 win-x64，
+                    // 必须显式指定顺序，否则永远走 CPU。
+                    var vulkanDll = Path.Combine(
+                        AppContext.BaseDirectory, "runtimes", "vulkan", "win-x64", "ggml-vulkan-whisper.dll");
+                    if (!ForceCpuBackend && File.Exists(vulkanDll))
                     {
-                        // 提示词能明显减少繁体输出；个别静音段会把它整句吐出来，已在幻听过滤里处理
-                        builder = builder.WithPrompt("以下是普通话的句子。");
+                        Whisper.net.LibraryLoader.RuntimeOptions.RuntimeLibraryOrder =
+                            new List<Whisper.net.LibraryLoader.RuntimeLibrary>
+                            {
+                                Whisper.net.LibraryLoader.RuntimeLibrary.Vulkan,
+                                Whisper.net.LibraryLoader.RuntimeLibrary.Cpu,
+                            };
                     }
 
-                    var processor = builder.Build();
+                    var factory = WhisperFactory.FromPath(path);
+                    try
+                    {
+                        var builder = factory.CreateBuilder()
+                            .WithLanguage(languageToUse)
+                            .WithThreads(threads)
+                            // 关闭温度回退：回退容易在静音段进入“复读/编造”的死循环
+                            .WithTemperature(0)
+                            .WithTemperatureInc(0f)
+                            .WithNoSpeechThreshold(0.6f);
 
-                    _factory = factory;
-                    _processor = processor;
-                    _loadedPath = path;
-                    LastError = null;
+                        if (languageToUse.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // 提示词能明显减少繁体输出；个别静音段会把它整句吐出来，已在幻听过滤里处理
+                            builder = builder.WithPrompt("以下是普通话的句子。");
+                        }
 
-                    AppLog.Info(
-                        $"Whisper 计算后端：{Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary}" +
-                        $"（Vulkan 库{(File.Exists(vulkanDll) ? "存在" : "不存在")}）");
+                        var processor = builder.Build();
+
+                        _factory = factory;
+                        _processor = processor;
+                        _loadedPath = path;
+                        LastError = null;
+
+                        AppLog.Info(
+                            $"Whisper 计算后端：{Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary}" +
+                            $"（Vulkan 库{(File.Exists(vulkanDll) ? "存在" : "不存在")}）");
+                    }
+                    catch
+                    {
+                        factory.Dispose();
+                        throw;
+                    }
                 }
-                catch
+                finally
                 {
-                    factory.Dispose();
-                    throw;
+                    NativeInitGate.Release();
                 }
             }, cancellationToken).ConfigureAwait(false);
         }

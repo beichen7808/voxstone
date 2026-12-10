@@ -22,6 +22,7 @@ public partial class App : Application
     private DateTime _messageUntilUtc;
     private IntPtr _trayMenuWindow;
     private Win32.WndProcDelegate? _trayMenuProc;
+    private string? _previewModelName;
 
     public static App Instance => (App)Current;
 
@@ -95,25 +96,13 @@ public partial class App : Application
         Whisper = new WhisperService(Settings.ModelDirectory is { Length: > 0 } directory ? directory : null);
         AppLog.Info($"模型目录：{Whisper.ModelDirectory}");
 
-        // 预览用独立的小模型，解码快，也不占用整段转写的上下文
+        // 预览用独立的小模型，解码快，也不占用整段转写的上下文。
+        // 注意：ggml 的 Vulkan 设备初始化不能并发，主模型加载完再建预览模型。
         var tiny = ModelCatalog.All.FirstOrDefault(m => m.FileName == "ggml-tiny-q5_1.bin");
         if (tiny is not null && Whisper.IsModelAvailable(tiny.FileName))
         {
             PreviewWhisper = new WhisperService(Whisper.ModelDirectory);
-            var preview = PreviewWhisper;
-            var language = Settings.Language;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await preview.LoadAsync(tiny.FileName, language, threads: 2).ConfigureAwait(false);
-                    AppLog.Info($"预览模型已就绪：{tiny.FileName}");
-                }
-                catch (Exception ex)
-                {
-                    AppLog.Warn($"预览模型加载失败：{ex.Message}");
-                }
-            });
+            _previewModelName = tiny.FileName;
         }
         else
         {
@@ -316,6 +305,7 @@ public partial class App : Application
         if (!Whisper.IsModelAvailable(Settings.ModelName))
         {
             AppLog.Warn($"模型尚未下载：{Settings.ModelName}");
+            LoadPreviewModel();
             return;
         }
 
@@ -330,6 +320,36 @@ public partial class App : Application
             {
                 // 加载失败会在设置窗口显示状态，这里不打断启动。
                 AppLog.Error($"模型预加载失败：{Settings.ModelName}", ex);
+            }
+            finally
+            {
+                LoadPreviewModel();
+            }
+        });
+    }
+
+    /// <summary>主模型就绪后再建预览模型，避免两个 whisper_init 撞在 Vulkan 初始化上。</summary>
+    private void LoadPreviewModel()
+    {
+        var preview = PreviewWhisper;
+        var name = _previewModelName;
+        if (preview is null || name is null || ReferenceEquals(preview, Whisper))
+        {
+            return;
+        }
+
+        _previewModelName = null;
+        var language = Settings.Language;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await preview.LoadAsync(name, language, threads: 2).ConfigureAwait(false);
+                AppLog.Info($"预览模型已就绪：{name}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"预览模型加载失败：{ex.Message}");
             }
         });
     }

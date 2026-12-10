@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VoxWhisperProbe</RootNamespace>
+    <AssemblyName>VoxWhisperProbe</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <VoxGpu Condition="'$(VoxGpu)' == ''">false</VoxGpu>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VoxStone.Core\VoxStone.Core.csproj" />
+  </ItemGroup>
+
+</Project>

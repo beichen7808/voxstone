@@ -20,6 +20,9 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      # 单一产品线：默认就带 Vulkan，运行时不支持时 Whisper.net 会自动回落到 CPU。
+      # 只有手动触发并显式勾掉 gpu 时才发纯 CPU 包（用于排查 Vulkan 相关问题）。
+      VOXGPU: ${{ github.event_name == 'workflow_dispatch' && (inputs.gpu == false || inputs.gpu == 'false') && 'false' || 'true' }}
 
     steps:
       - name: Checkout
@@ -43,10 +46,6 @@ jobs:
         run: dotnet test tests/VoxStone.Core.Tests/VoxStone.Core.Tests.csproj -c Release
 
       - name: Publish App (win-x64)
-        env:
-          # 单一产品线：默认就带 Vulkan，运行时不支持时 Whisper.net 会自动回落到 CPU。
-          # 只有手动触发并显式勾掉 gpu 时才发纯 CPU 包（用于排查 Vulkan 相关问题）。
-          VOXGPU: ${{ github.event_name == 'workflow_dispatch' && (inputs.gpu == false || inputs.gpu == 'false') && 'false' || 'true' }}
         run: msbuild src/VoxStone.App/VoxStone.App.csproj /restore /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:VoxGpu=$env:VOXGPU /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
 
       - name: Verify WinUI XAML resources
@@ -75,6 +74,17 @@ jobs:
         run: |
           Copy-Item diagnose.ps1 "$env:GITHUB_WORKSPACE\publish\"
           Copy-Item diagnose.cmd "$env:GITHUB_WORKSPACE\publish\"
+
+      # 无界面自测工具：在没有桌面会话的机器上也能验证模型能否加载、转写要多久
+      - name: Publish model probe
+        run: dotnet publish tools/VoxWhisperProbe/VoxWhisperProbe.csproj -c Release -r win-x64 --self-contained true -p:VoxGpu=$env:VOXGPU -o "$env:GITHUB_WORKSPACE\publish-probe"
+
+      - name: Upload probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxStone-probe
+          path: ${{ github.workspace }}/publish-probe
+          if-no-files-found: warn
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
