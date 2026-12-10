@@ -60,6 +60,58 @@ public static class AudioPreprocessor
     }
 
     /// <summary>
+    /// 找最后一个足够长的静音段，返回它的中点（相对 pcm 起点的字节偏移）；
+    /// 没找到返回 -1。录音中靠它把“说完一句的停顿”当成提早点，
+    /// 这样松手时只剩最后一句要算。
+    /// </summary>
+    public static int FindLastSilenceCut(
+        byte[] pcm,
+        int sampleRate = 16000,
+        float threshold = 0.012f,
+        int frameMs = 20,
+        int minSilenceMs = 250)
+    {
+        var frameSamples = sampleRate * frameMs / 1000;
+        var frameBytes = frameSamples * 2;
+        var frames = pcm.Length / frameBytes;
+        if (frames == 0)
+        {
+            return -1;
+        }
+
+        var minFrames = Math.Max(1, minSilenceMs / frameMs);
+        var run = 0;
+        var bestCut = -1;
+
+        for (var frame = 0; frame < frames; frame++)
+        {
+            var offset = frame * frameBytes;
+            double sum = 0;
+            for (var i = 0; i < frameSamples; i++)
+            {
+                var sample = (short)(pcm[offset + i * 2] | (pcm[offset + i * 2 + 1] << 8));
+                sum += (double)sample * sample;
+            }
+
+            if (Math.Sqrt(sum / frameSamples) / 32768.0 < threshold)
+            {
+                run++;
+                if (run >= minFrames)
+                {
+                    // 切在静音段中间，两边都留一点余量
+                    bestCut = (frame - run / 2 + 1) * frameBytes;
+                }
+            }
+            else
+            {
+                run = 0;
+            }
+        }
+
+        return bestCut > 0 ? bestCut : -1;
+    }
+
+    /// <summary>
     /// 在 [start+length-searchBytes, start+length] 里找音量最低的一帧，返回从 start 起算的切点长度。
     /// 长录音按 30 秒切窗时用它在停顿处下刀，避免把一句话劈成两半。
     /// </summary>

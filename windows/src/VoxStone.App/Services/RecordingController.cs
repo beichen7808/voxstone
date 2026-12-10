@@ -38,9 +38,10 @@ public sealed class RecordingController
     private const int PreviewWindowBytes = BytesPerSecond * 3;
     private const int PreviewIntervalMs = 700;
 
-    // 流式提交窗口 6 秒：松手后要补算的尾巴最多 6 秒（实测约 0.5 秒），
-    // 切点仍然落在音量最低处，不会把话劈开。
-    private const int SenseVoiceCommitBytes = BytesPerSecond * 6;
+    // 一次最多提交 10 秒：平时按静音点提交（说一句就落定一句），
+    // 连续说话超过 8 秒才强制在音量最低处切一刀。
+    private const int SenseVoiceCommitBytes = BytesPerSecond * 10;
+    private const int SenseVoiceForcedBytes = BytesPerSecond * 8;
 
     /// <summary>录音过程中已经识别并落定的文字（按 30 秒窗口滚动提交）。</summary>
     private readonly System.Text.StringBuilder _committedText = new();
@@ -177,6 +178,7 @@ public sealed class RecordingController
 
         // 先收音频：松手到拿到 PCM 只要几十毫秒，再并行收预览和提交流程，
         // 比原来“先等预览线程、再停采集”快 200~500ms。
+        var releaseWatch = Stopwatch.StartNew();
         byte[] wav;
         try
         {
@@ -190,9 +192,11 @@ public sealed class RecordingController
             return;
         }
 
+        var stopMs = releaseWatch.ElapsedMilliseconds;
         await StopPreviewAsync().ConfigureAwait(true);
         // 再收掉流式提交线程，避免两边同时改动已提交进度
         await StopCommitPipelineAsync().ConfigureAwait(true);
+        AppLog.Info($"收尾：音频 {stopMs} ms，预览+提交流程 {releaseWatch.ElapsedMilliseconds - stopMs} ms");
 
         AppLog.Info($"录音结束：WAV {wav.Length} 字节，约 {wav.Length / 32000.0:F1} 秒");
 
@@ -234,6 +238,14 @@ public sealed class RecordingController
             {
                 var tailPcm = new byte[tailLength];
                 Buffer.BlockCopy(wav, pcmStart, tailPcm, 0, tailLength);
+
+                // 丢掉尾巴首尾的静音：用户按快捷键前常有半秒空白，算它纯属浪费
+                var trimmed = AudioPreprocessor.TrimSilence(tailPcm);
+                if (trimmed.Length >= BytesPerSecond / 2)
+                {
+                    tailPcm = trimmed;
+                }
+
                 AppLog.Info(
                     $"开始识别尾巴：{tailLength} 字节，已提交 {committedSeconds} 秒，" +
                     $"引擎={(sense ? "SenseVoice" : _settings.ModelName)}");
@@ -341,31 +353,60 @@ public sealed class RecordingController
                 }
 
                 var sense = SenseVoiceReady;
-                var windowBytes = sense ? SenseVoiceCommitBytes : WindowBytes;
-                if (_audio.RecordedBytes - _committedBytes < windowBytes)
-                {
-                    continue;
-                }
-
-                // 模型还没就绪（刚切模型 / 刚启动）时跳过，停止时统一加载
                 if (!sense && !_whisper.IsModelLoadedFor(_settings.ModelName))
                 {
                     continue;
                 }
 
                 var offset = _committedBytes;
-                var chunk = _audio.GetPcmFrom(offset, windowBytes);
-                if (chunk.Length < windowBytes)
+                var pending = _audio.RecordedBytes - offset;
+                if (pending < BytesPerSecond * 2)
                 {
                     continue;
                 }
 
-                // 切在音量最低处，避免把一句话劈成两半
-                var cut = AudioPreprocessor.QuietCutLength(
-                    chunk, 0, windowBytes, searchMs: sense ? 2500 : 1000);
-                if (cut < chunk.Length)
+                byte[] chunk;
+                if (sense)
                 {
-                    chunk = chunk[..cut];
+                    // 按静音点提交：一句说完的停顿就把这句算掉，
+                    // 松手时尾巴通常只剩最后一句，出字从 0.9 秒压到 0.3 秒左右。
+                    chunk = _audio.GetPcmFrom(offset, Math.Min(pending, SenseVoiceCommitBytes));
+                    var silenceCut = AudioPreprocessor.FindLastSilenceCut(chunk);
+                    if (silenceCut > 0)
+                    {
+                        chunk = chunk[..silenceCut];
+                    }
+                    else if (chunk.Length < SenseVoiceForcedBytes)
+                    {
+                        // 一直没停顿就先攒着，别把长句切碎
+                        continue;
+                    }
+                    else
+                    {
+                        var quiet = AudioPreprocessor.QuietCutLength(
+                            chunk, 0, chunk.Length, searchMs: 2500);
+                        chunk = chunk[..quiet];
+                    }
+                }
+                else
+                {
+                    if (pending < WindowBytes)
+                    {
+                        continue;
+                    }
+
+                    chunk = _audio.GetPcmFrom(offset, WindowBytes);
+                    if (chunk.Length < WindowBytes)
+                    {
+                        continue;
+                    }
+
+                    // 切在音量最低处，避免把一句话劈成两半
+                    var cut = AudioPreprocessor.QuietCutLength(chunk, 0, WindowBytes, searchMs: 1000);
+                    if (cut < chunk.Length)
+                    {
+                        chunk = chunk[..cut];
+                    }
                 }
 
                 var watch = Stopwatch.StartNew();
