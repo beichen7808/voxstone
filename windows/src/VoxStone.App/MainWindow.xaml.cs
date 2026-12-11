@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
 
         _app = App.Instance;
         Title = "语砚 VoxStone";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(680, 800));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(760, 860));
         AppWindow.Closing += OnClosing;
         _app.Controller.StatsChanged += () => DispatcherQueue.TryEnqueue(RefreshStats);
         RootGrid.Loaded += (_, _) => Populate();
@@ -44,6 +44,20 @@ public sealed partial class MainWindow : Window
         try
         {
             HotkeyText.Text = _app.Settings.Hotkey;
+            HotkeyPillText.Text = _app.Settings.Hotkey;
+            AboutVersionText.Text = typeof(App).Assembly.GetName().Version?.ToString() ?? "-";
+
+            try
+            {
+                AboutModelPathText.Text = _app.SenseVoice.ModelDirectory;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"读取 SenseVoice 目录失败：{ex.Message}");
+                AboutModelPathText.Text = "（无法读取）";
+            }
+
+            AboutLogPathText.Text = AppLog.DirectoryPath;
 
             ModelCombo.DisplayMemberPath = nameof(WhisperModelInfo.DisplayName);
             ModelCombo.ItemsSource = ModelCatalog.All;
@@ -80,10 +94,44 @@ public sealed partial class MainWindow : Window
 
         RefreshModelStatus();
         RefreshStats();
+        ApplyTabSelection("overview");
 
         if (_app.HotkeyError is not null)
         {
             ShowStatus(_app.HotkeyError, InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>顶栏标签切换：和 Mac 版一样是同一窗口内换页，不弹新窗口。</summary>
+    private void Tab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not string tag)
+        {
+            return;
+        }
+
+        ApplyTabSelection(tag);
+    }
+
+    private void ApplyTabSelection(string tag)
+    {
+        OverviewPage.Visibility = tag == "overview" ? Visibility.Visible : Visibility.Collapsed;
+        VoicePage.Visibility = tag == "voice" ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        var accent = Windows.UI.Color.FromArgb(0xFF, 0xF2, 0x74, 0x3A);
+        var accentSoft = Windows.UI.Color.FromArgb(0x1F, 0xF2, 0x74, 0x3A);
+        var normal = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+
+        foreach (var (button, key) in new[] { (TabOverview, "overview"), (TabVoice, "voice"), (TabAbout, "about") })
+        {
+            var active = string.Equals(key, tag, StringComparison.Ordinal);
+            button.Background = new SolidColorBrush(
+                active ? accentSoft : Windows.UI.Color.FromArgb(0, 0, 0, 0));
+            button.Foreground = active ? new SolidColorBrush(accent) : normal;
+            button.FontWeight = active
+                ? Microsoft.UI.Text.FontWeights.SemiBold
+                : Microsoft.UI.Text.FontWeights.Normal;
         }
     }
 
@@ -186,6 +234,49 @@ public sealed partial class MainWindow : Window
         TodayCountText.Text = (today?.Count ?? 0).ToString();
         TodayCharsText.Text = (today?.Chars ?? 0).ToString();
         TodaySavedText.Text = FormatSaved(UsageStats.SavedSeconds(today?.Chars ?? 0));
+
+        HeroSummaryText.Text = (today?.Count ?? 0) > 0
+            ? $"{today!.Count} 次语音输入 · 平均每次 {today.Chars / Math.Max(1, today.Count)} 字"
+            : "今天还没有语音输入";
+
+        RefreshWeekChart(stats);
+    }
+
+    /// <summary>最近 7 天柱状图，今天的柱子用满不透明度的强调色。</summary>
+    private void RefreshWeekChart(UsageStats stats)
+    {
+        var bars = new[] { Bar1, Bar2, Bar3, Bar4, Bar5, Bar6, Bar7 };
+        var labels = new[] { Day1, Day2, Day3, Day4, Day5, Day6, Day7 };
+        var weekNames = new[] { "日", "一", "二", "三", "四", "五", "六" };
+        var today = DateTime.Now.Date;
+
+        var points = new List<UsageDay?>();
+        for (var offset = 6; offset >= 0; offset--)
+        {
+            var date = today.AddDays(-offset);
+            var key = date.ToString("yyyy-MM-dd");
+            points.Add(stats.Days.FirstOrDefault(day => day.Date == key));
+        }
+
+        var max = Math.Max(1, points.Max(point => point?.Chars ?? 0));
+        long weekTotal = 0;
+
+        for (var index = 0; index < bars.Length; index++)
+        {
+            var chars = points[index]?.Chars ?? 0;
+            weekTotal += chars;
+
+            // 最少留 4px 的底座，有数据时按比例长到 56px
+            bars[index].Height = chars > 0 ? 6 + chars / (double)max * 50 : 4;
+            bars[index].Opacity = index == bars.Length - 1 ? 1.0 : 0.28;
+
+            var date = today.AddDays(index - 6);
+            labels[index].Text = index == bars.Length - 1
+                ? "今天"
+                : weekNames[(int)date.DayOfWeek];
+        }
+
+        WeekTotalText.Text = $"共 {weekTotal} 字";
     }
 
     private static string FormatSaved(double seconds)
@@ -415,6 +506,7 @@ public sealed partial class MainWindow : Window
         if (_app.TryApplyHotkey(candidate.Value, out var error))
         {
             HotkeyText.Text = candidate.Value.ToString();
+            HotkeyPillText.Text = candidate.Value.ToString();
             ShowStatus("全局快捷键已更新为 " + candidate.Value, InfoBarSeverity.Success);
         }
         else

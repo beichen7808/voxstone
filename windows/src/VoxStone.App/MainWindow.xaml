@@ -7,21 +7,338 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Title="语砚 VoxStone">
+
+    <!-- 配色与版式对齐 Mac 版：深蓝灰卡片 + 亮橙强调色，圆角 14 的卡片，顶栏标签导航 -->
     <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-        <ScrollViewer Padding="28">
-            <StackPanel Spacing="18" MaxWidth="640" HorizontalAlignment="Left">
-                <StackPanel Spacing="4">
-                    <TextBlock Text="语砚 VoxStone" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock Text="Windows 预览版 · 本地 Whisper 语音输入" Opacity="0.65" />
+        <Grid.Resources>
+            <Style x:Key="CardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Padding" Value="16" />
+            </Style>
+            <Style x:Key="CardTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="CaptionStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Opacity" Value="0.6" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="MetricValueStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="24" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="MetricLabelStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Opacity" Value="0.55" />
+            </Style>
+            <Style x:Key="TabButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,6" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶栏：品牌 + 标签导航 + 快捷键胶囊 -->
+        <Border
+            Grid.Row="0"
+            Padding="16,12"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <Border
+                        Width="30"
+                        Height="30"
+                        Background="#F2743A"
+                        CornerRadius="8">
+                        <FontIcon
+                            FontSize="14"
+                            Foreground="White"
+                            Glyph="&#xE720;" />
+                    </Border>
+                    <StackPanel Spacing="0" VerticalAlignment="Center">
+                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="语砚" />
+                        <TextBlock
+                            CharacterSpacing="80"
+                            FontSize="9"
+                            Opacity="0.5"
+                            Text="VOXSTONE" />
+                    </StackPanel>
                 </StackPanel>
 
-                <InfoBar x:Name="StatusBar" IsOpen="False" IsClosable="True" Severity="Informational" />
+                <StackPanel
+                    Grid.Column="1"
+                    HorizontalAlignment="Left"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    VerticalAlignment="Center">
+                    <Button
+                        x:Name="TabOverview"
+                        Click="Tab_Click"
+                        Content="概览"
+                        Style="{StaticResource TabButtonStyle}"
+                        Tag="overview" />
+                    <Button
+                        x:Name="TabVoice"
+                        Click="Tab_Click"
+                        Content="语音"
+                        Style="{StaticResource TabButtonStyle}"
+                        Tag="voice" />
+                    <Button
+                        x:Name="TabAbout"
+                        Click="Tab_Click"
+                        Content="关于"
+                        Style="{StaticResource TabButtonStyle}"
+                        Tag="about" />
+                </StackPanel>
 
-                <StackPanel Spacing="8">
-                    <TextBlock Text="使用统计" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <Grid ColumnSpacing="10" RowSpacing="10">
+                <Border
+                    Grid.Column="2"
+                    Padding="10,5"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    CornerRadius="99">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse
+                            Width="7"
+                            Height="7"
+                            VerticalAlignment="Center"
+                            Fill="#5BA85B" />
+                        <TextBlock
+                            x:Name="HotkeyPillText"
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <InfoBar
+            x:Name="StatusBar"
+            Grid.Row="1"
+            Margin="16,10,16,0"
+            IsClosable="True"
+            IsOpen="False"
+            Severity="Informational" />
+
+        <Grid Grid.Row="2">
+            <!-- 概览 -->
+            <ScrollViewer x:Name="OverviewPage" Padding="16,14">
+                <StackPanel MaxWidth="760" Spacing="12">
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="6">
+                            <Grid>
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="今日输出" />
+                                <TextBlock
+                                    HorizontalAlignment="Right"
+                                    FontSize="11"
+                                    Foreground="#F2743A"
+                                    Text="今天" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock
+                                    x:Name="TodayCharsText"
+                                    FontSize="52"
+                                    FontWeight="SemiBold"
+                                    Text="0" />
+                                <TextBlock
+                                    Margin="0,0,0,10"
+                                    VerticalAlignment="Bottom"
+                                    FontSize="14"
+                                    Opacity="0.5"
+                                    Text="字" />
+                            </StackPanel>
+                            <TextBlock x:Name="HeroSummaryText" Style="{StaticResource CaptionStyle}" Text="今天还没有语音输入" />
+
+                            <Grid
+                                x:Name="WeekChartGrid"
+                                Height="78"
+                                Margin="0,10,0,0"
+                                ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar1"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day1"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="1">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar2"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day2"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="2">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar3"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day3"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="3">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar4"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day4"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar5"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day5"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="5">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar6"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day6"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                                <Grid Grid.Column="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border
+                                        x:Name="Bar7"
+                                        Height="4"
+                                        VerticalAlignment="Bottom"
+                                        Background="#F2743A"
+                                        CornerRadius="3"
+                                        Opacity="0.28" />
+                                    <TextBlock
+                                        x:Name="Day7"
+                                        Grid.Row="1"
+                                        Margin="0,4,0,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="9"
+                                        Opacity="0.45" />
+                                </Grid>
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="最近 7 天" />
+                                <TextBlock
+                                    x:Name="WeekTotalText"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource CaptionStyle}"
+                                    Text="共 0 字" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Grid ColumnSpacing="12" RowSpacing="12">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
@@ -33,138 +350,225 @@
                         <Border
                             Grid.Row="0"
                             Grid.Column="0"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
+                            Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="2">
-                                <TextBlock x:Name="TotalCountText" Text="0" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="累计次数" FontSize="12" Opacity="0.6" />
+                                <TextBlock
+                                    x:Name="TodayCountText"
+                                    Style="{StaticResource MetricValueStyle}"
+                                    Text="0" />
+                                <TextBlock Style="{StaticResource MetricLabelStyle}" Text="今日次数" />
                             </StackPanel>
                         </Border>
                         <Border
                             Grid.Row="0"
                             Grid.Column="1"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
+                            Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="2">
-                                <TextBlock x:Name="TotalCharsText" Text="0" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="累计字数" FontSize="12" Opacity="0.6" />
+                                <TextBlock
+                                    x:Name="TotalCharsText"
+                                    Style="{StaticResource MetricValueStyle}"
+                                    Text="0" />
+                                <TextBlock Style="{StaticResource MetricLabelStyle}" Text="累计字数" />
                             </StackPanel>
                         </Border>
-                        <Border
-                            Grid.Row="0"
-                            Grid.Column="2"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="TotalSavedText" Text="0 分钟" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="累计节省" FontSize="12" Opacity="0.6" />
-                            </StackPanel>
-                        </Border>
-
                         <Border
                             Grid.Row="1"
                             Grid.Column="0"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
+                            Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="2">
-                                <TextBlock x:Name="TodayCountText" Text="0" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="今日次数" FontSize="12" Opacity="0.6" />
+                                <TextBlock
+                                    x:Name="TotalCountText"
+                                    Style="{StaticResource MetricValueStyle}"
+                                    Text="0" />
+                                <TextBlock Style="{StaticResource MetricLabelStyle}" Text="累计次数" />
                             </StackPanel>
                         </Border>
                         <Border
                             Grid.Row="1"
                             Grid.Column="1"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
+                            Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="2">
-                                <TextBlock x:Name="TodayCharsText" Text="0" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="今日字数" FontSize="12" Opacity="0.6" />
-                            </StackPanel>
-                        </Border>
-                        <Border
-                            Grid.Row="1"
-                            Grid.Column="2"
-                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                            CornerRadius="10"
-                            Padding="14">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="TodaySavedText" Text="0 分钟" FontSize="22" FontWeight="SemiBold" />
-                                <TextBlock Text="今日节省" FontSize="12" Opacity="0.6" />
+                                <TextBlock
+                                    x:Name="TotalSavedText"
+                                    Style="{StaticResource MetricValueStyle}"
+                                    Text="0 分钟" />
+                                <TextBlock Style="{StaticResource MetricLabelStyle}" Text="累计节省" />
                             </StackPanel>
                         </Border>
                     </Grid>
-                </StackPanel>
 
-                <StackPanel Spacing="6">
-                    <TextBlock Text="全局快捷键" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                        <TextBlock x:Name="HotkeyText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" />
-                        <Button x:Name="HotkeyButton" Content="修改" Click="HotkeyButton_Click" />
-                    </StackPanel>
-                    <TextBlock
-                        Text="按一次开始录音，再按一次结束并把识别结果输入到当前窗口。"
-                        Opacity="0.65"
-                        TextWrapping="Wrap" />
-                </StackPanel>
-
-                <StackPanel Spacing="6">
-                    <TextBlock Text="识别引擎" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="EngineText" Opacity="0.85" TextWrapping="Wrap" />
-                    <!-- SenseVoice 就绪时整组收起：这几个 Whisper 档位会让人以为还在用旧模型 -->
-                    <StackPanel x:Name="WhisperFallbackPanel" Spacing="6">
-                        <TextBlock
-                            Text="备用模型（本地 Whisper，仅在 SenseVoice 不可用时才启用）"
-                            Opacity="0.65"
-                            TextWrapping="Wrap" />
-                        <ComboBox
-                            x:Name="ModelCombo"
-                            HorizontalAlignment="Stretch"
-                            SelectionChanged="ModelCombo_SelectionChanged" />
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button x:Name="DownloadButton" Content="下载模型" Click="DownloadButton_Click" />
-                            <ProgressBar
-                                x:Name="DownloadProgress"
-                                Width="260"
-                                VerticalAlignment="Center"
-                                Visibility="Collapsed" />
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="全局快捷键" />
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border
+                                    Padding="10,6"
+                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                    CornerRadius="8">
+                                    <TextBlock
+                                        x:Name="HotkeyText"
+                                        FontFamily="Consolas"
+                                        FontSize="15"
+                                        VerticalAlignment="Center" />
+                                </Border>
+                                <Button
+                                    x:Name="HotkeyButton"
+                                    Click="HotkeyButton_Click"
+                                    Content="修改" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource CaptionStyle}"
+                                Text="按一次开始录音，再按一次结束并把识别结果输入到当前窗口。" />
                         </StackPanel>
-                        <TextBlock x:Name="ModelStatusText" Opacity="0.65" TextWrapping="Wrap" />
-                    </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="今日节省" />
+                            <TextBlock
+                                x:Name="TodaySavedText"
+                                FontSize="20"
+                                FontWeight="SemiBold"
+                                Text="0 分钟" />
+                            <TextBlock
+                                Style="{StaticResource CaptionStyle}"
+                                Text="按每分钟 40 字的手动打字速度估算。" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
+            </ScrollViewer>
 
-                <StackPanel Spacing="6">
-                    <TextBlock Text="麦克风" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <ComboBox
-                        x:Name="DeviceCombo"
-                        HorizontalAlignment="Stretch"
-                        SelectionChanged="DeviceCombo_SelectionChanged" />
+            <!-- 语音 -->
+            <ScrollViewer
+                x:Name="VoicePage"
+                Padding="16,14"
+                Visibility="Collapsed">
+                <StackPanel MaxWidth="760" Spacing="12">
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="识别引擎" />
+                            <TextBlock
+                                x:Name="EngineText"
+                                Opacity="0.85"
+                                TextWrapping="Wrap" />
+                            <!-- SenseVoice 就绪时整组收起：这几个 Whisper 档位会让人以为还在用旧模型 -->
+                            <StackPanel x:Name="WhisperFallbackPanel" Spacing="6">
+                                <TextBlock
+                                    Style="{StaticResource CaptionStyle}"
+                                    Text="备用模型（本地 Whisper，仅在 SenseVoice 不可用时才启用）" />
+                                <ComboBox
+                                    x:Name="ModelCombo"
+                                    HorizontalAlignment="Stretch"
+                                    SelectionChanged="ModelCombo_SelectionChanged" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button
+                                        x:Name="DownloadButton"
+                                        Click="DownloadButton_Click"
+                                        Content="下载模型" />
+                                    <ProgressBar
+                                        x:Name="DownloadProgress"
+                                        Width="260"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed" />
+                                </StackPanel>
+                                <TextBlock x:Name="ModelStatusText" Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="麦克风" />
+                            <ComboBox
+                                x:Name="DeviceCombo"
+                                HorizontalAlignment="Stretch"
+                                SelectionChanged="DeviceCombo_SelectionChanged" />
+                            <TextBlock
+                                Style="{StaticResource CaptionStyle}"
+                                Text="实时文字和最终结果都使用这个输入设备。" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="2">
+                            <TextBlock
+                                Margin="0,0,0,4"
+                                Style="{StaticResource CardTitleStyle}"
+                                Text="识别选项" />
+                            <ToggleSwitch x:Name="StartupToggle" Header="开机自动启动" Toggled="StartupToggle_Toggled" />
+                            <ToggleSwitch x:Name="OverlayToggle" Header="显示录音悬浮条" Toggled="OverlayToggle_Toggled" />
+                            <ToggleSwitch
+                                x:Name="ClipboardToggle"
+                                Header="用剪贴板粘贴上屏（部分应用兼容性更好）"
+                                Toggled="ClipboardToggle_Toggled" />
+                            <ToggleSwitch
+                                x:Name="AutoSendToggle"
+                                Header="说完自动发送（模拟回车）"
+                                Toggled="AutoSendToggle_Toggled" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
+            </ScrollViewer>
 
-                <StackPanel Spacing="2">
-                    <ToggleSwitch x:Name="StartupToggle" Header="开机自动启动" Toggled="StartupToggle_Toggled" />
-                    <ToggleSwitch x:Name="OverlayToggle" Header="显示录音悬浮条" Toggled="OverlayToggle_Toggled" />
-                    <ToggleSwitch
-                        x:Name="ClipboardToggle"
-                        Header="用剪贴板粘贴上屏（部分应用兼容性更好）"
-                        Toggled="ClipboardToggle_Toggled" />
-                    <ToggleSwitch
-                        x:Name="AutoSendToggle"
-                        Header="说完自动发送（模拟回车）"
-                        Toggled="AutoSendToggle_Toggled" />
+            <!-- 关于 -->
+            <ScrollViewer
+                x:Name="AboutPage"
+                Padding="16,14"
+                Visibility="Collapsed">
+                <StackPanel MaxWidth="760" Spacing="12">
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="语砚 VoxStone" />
+                            <StackPanel Spacing="6">
+                                <Grid>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="版本" />
+                                    <TextBlock
+                                        x:Name="AboutVersionText"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CaptionStyle}" />
+                                </Grid>
+                                <Grid>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="识别引擎" />
+                                    <TextBlock
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CaptionStyle}"
+                                        Text="SenseVoice（sherpa-onnx，本地离线）" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Style="{StaticResource CardTitleStyle}" Text="本地文件" />
+                            <StackPanel Spacing="6">
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="SenseVoice 模型" />
+                                <TextBlock
+                                    x:Name="AboutModelPathText"
+                                    FontFamily="Consolas"
+                                    FontSize="11"
+                                    Opacity="0.75"
+                                    TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="运行日志" />
+                                <TextBlock
+                                    x:Name="AboutLogPathText"
+                                    FontFamily="Consolas"
+                                    FontSize="11"
+                                    Opacity="0.75"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource CaptionStyle}"
+                                Text="识别与上屏全部在本地完成，不上传音频。" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button
+                        x:Name="QuitButton"
+                        Click="QuitButton_Click"
+                        Content="退出语砚" />
                 </StackPanel>
-
-                <TextBlock
-                    Text="识别全部在本地完成。SenseVoice 模型在 C:\Users\Public\VoxStone\models\sensevoice；Whisper 备用模型在 %LOCALAPPDATA%\VoxStone\models。"
-                    Opacity="0.55"
-                    TextWrapping="Wrap" />
-
-                <Button x:Name="QuitButton" Content="退出语砚" Click="QuitButton_Click" />
-            </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Window>
