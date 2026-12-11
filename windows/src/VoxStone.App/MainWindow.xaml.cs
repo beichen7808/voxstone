@@ -146,7 +146,9 @@ public sealed partial class MainWindow : Window
         AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         // 选中态对齐 Mac：中性灰底（ink.opacity(0.07)）+ 深色粗体字，强调色只用于图标和数字
-        var selectedBg = (Brush)Application.Current.Resources["TabSelectedBackgroundBrush"];
+        // 注意：这个画刷定义在 RootGrid.Resources 里，不在 Application.Resources，
+        // 从 Application.Current.Resources 取会抛 KeyNotFound 直接崩掉窗口
+        var selectedBg = (Brush)RootGrid.Resources["TabSelectedBackgroundBrush"];
         var normal = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
         var transparent = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
 
