@@ -127,17 +127,21 @@ jobs:
           }
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'VoxStone-hotfix.zip') -Force
 
-      - name: Upload hotfix to release
+      - name: Upload release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $env:GITHUB_WORKSPACE 'publish\VoxStone.App.dll')).FileVersion
+          $tag = 'v' + ((($version -split '\.')[0..2]) -join '.')
+          Write-Host "发布版本: $tag"
+
           $zip = Join-Path $env:GITHUB_WORKSPACE 'VoxStone-hotfix.zip'
-          gh release view build-latest 2>$null | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create build-latest --title '自动构建产物' --notes 'CI 自动上传的最新 Windows 构建（hotfix 与全量包）' --prerelease
-          }
-          gh release upload build-latest $zip --clobber
           $full = Join-Path $env:GITHUB_WORKSPACE 'VoxStone-win-x64.zip'
           Compress-Archive -Path (Join-Path (Join-Path $env:GITHUB_WORKSPACE 'publish') '*') -DestinationPath $full -Force
-          gh release upload build-latest $full --clobber
+
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "语砚 VoxStone $tag（Windows）" --notes "Windows 版，离线 SenseVoice 识别。全量包解压到任意目录即可运行；hotfix 包只替换程序文件，用于覆盖已安装版本。"
+          }
+          gh release upload $tag $zip $full --clobber
