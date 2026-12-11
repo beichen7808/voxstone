@@ -26,12 +26,29 @@ public sealed partial class MainWindow : Window
 
         _app = App.Instance;
         Title = "语砚 VoxStone";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(860, 900));
+        ResizeForDpi(860, 900);
         LoadBrandIcons();
         AppWindow.Closing += OnClosing;
         _app.Controller.StatsChanged += () => DispatcherQueue.TryEnqueue(RefreshStats);
         RootGrid.Loaded += (_, _) => Populate();
     }
+
+    /// <summary>
+    /// AppWindow.Resize 用的是物理像素，125% 缩放下 860 会被压成 688 逻辑像素，
+    /// 内容右侧会被裁掉，所以先按窗口 DPI 换算再设置。
+    /// </summary>
+    private void ResizeForDpi(double width, double height)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var dpi = GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(
+            (int)Math.Round(width * scale),
+            (int)Math.Round(height * scale)));
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     /// <summary>从发布目录的 Assets 加载品牌图标，顶栏和关于页共用。</summary>
     private void LoadBrandIcons()
