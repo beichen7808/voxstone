@@ -26,29 +26,33 @@ public sealed partial class MainWindow : Window
 
         _app = App.Instance;
         Title = "语砚 VoxStone";
-        ResizeForDpi(860, 900);
         LoadBrandIcons();
         AppWindow.Closing += OnClosing;
         _app.Controller.StatsChanged += () => DispatcherQueue.TryEnqueue(RefreshStats);
-        RootGrid.Loaded += (_, _) => Populate();
+        RootGrid.Loaded += (_, _) =>
+        {
+            ApplyDefaultSize();
+            Populate();
+        };
     }
 
     /// <summary>
-    /// AppWindow.Resize 用的是物理像素，125% 缩放下 860 会被压成 688 逻辑像素，
-    /// 内容右侧会被裁掉，所以先按窗口 DPI 换算再设置。
+    /// AppWindow.Resize 收的是物理像素，而构造时窗口还没上屏，GetDpiForWindow 会返回 96，
+    /// 125% 缩放下窗口逻辑宽度会被压到 688 导致右侧卡片被裁。等到 Loaded 再用
+    /// XamlRoot 上的实际缩放率换算。
     /// </summary>
-    private void ResizeForDpi(double width, double height)
+    private void ApplyDefaultSize()
     {
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var dpi = GetDpiForWindow(hwnd);
-        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(
-            (int)Math.Round(width * scale),
-            (int)Math.Round(height * scale)));
-    }
+        var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+        if (scale <= 0)
+        {
+            scale = 1.0;
+        }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(IntPtr hwnd);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(
+            (int)Math.Round(860 * scale),
+            (int)Math.Round(900 * scale)));
+    }
 
     /// <summary>从发布目录的 Assets 加载品牌图标，顶栏和关于页共用。</summary>
     private void LoadBrandIcons()
