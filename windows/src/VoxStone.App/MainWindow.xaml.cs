@@ -49,9 +49,15 @@ public sealed partial class MainWindow : Window
             scale = 1.0;
         }
 
+        // 工作区是物理像素，先按缩放率折成逻辑尺寸，再取设计尺寸和屏幕余量的较小值，
+        // 避免 900 高的窗口在 1080p/125% 的屏幕上顶出屏幕底部
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min(860, work.Width / scale - 32);
+        var height = Math.Min(900, work.Height / scale - 32);
+
         AppWindow.Resize(new Windows.Graphics.SizeInt32(
-            (int)Math.Round(860 * scale),
-            (int)Math.Round(900 * scale)));
+            (int)Math.Round(width * scale),
+            (int)Math.Round(height * scale)));
     }
 
     /// <summary>从发布目录的 Assets 加载品牌图标，顶栏和关于页共用。</summary>
