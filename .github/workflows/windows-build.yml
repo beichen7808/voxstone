@@ -14,6 +14,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    # artifact 配额有上限（历史大包会占满），产物同时发到 Release 附件，防止配额满时拿不到包
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: windows
@@ -81,6 +84,7 @@ jobs:
 
       - name: Upload probe
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: VoxStone-probe
           path: ${{ github.workspace }}/publish-probe
@@ -89,6 +93,7 @@ jobs:
       # 只包含应用本身两个库的热更包：国内拉 150MB 的全量包经常断，迭代时只取这 1MB
       - name: Upload hotfix (app dll only)
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: VoxStone-hotfix
           path: |
@@ -103,7 +108,36 @@ jobs:
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: VoxStone-win-x64${{ (github.event_name == 'workflow_dispatch' && (inputs.gpu == false || inputs.gpu == 'false')) && '-cpu' || '-gpu' }}
           path: publish
           if-no-files-found: error
+
+      # artifact 存储配额满了会让整个构建红掉，所以热更包额外传一份到 Release 附件
+      - name: Pack hotfix
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'hotfix-stage'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $files = @('VoxStone.App.dll', 'VoxStone.App.pdb', 'VoxStone.Core.dll', 'VoxStone.Core.pdb', 'sherpa-onnx.dll', 'sherpa-onnx-c-api.dll', 'Microsoft.ML.OnnxRuntime.dll')
+          foreach ($f in $files) {
+            $src = Join-Path (Join-Path $env:GITHUB_WORKSPACE 'publish') $f
+            if (Test-Path $src) { Copy-Item $src $stage -Force }
+          }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'VoxStone-hotfix.zip') -Force
+
+      - name: Upload hotfix to release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'VoxStone-hotfix.zip'
+          gh release view build-latest 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create build-latest --title '自动构建产物' --notes 'CI 自动上传的最新 Windows 构建（hotfix 与全量包）' --prerelease
+          }
+          gh release upload build-latest $zip --clobber
+          $full = Join-Path $env:GITHUB_WORKSPACE 'VoxStone-win-x64.zip'
+          Compress-Archive -Path (Join-Path (Join-Path $env:GITHUB_WORKSPACE 'publish') '*') -DestinationPath $full -Force
+          gh release upload build-latest $full --clobber
