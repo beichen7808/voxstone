@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using VoxStone.Core.Models;
 using VoxStone.Core.Native;
 using VoxStone.Core.Services;
@@ -25,10 +26,32 @@ public sealed partial class MainWindow : Window
 
         _app = App.Instance;
         Title = "语砚 VoxStone";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(760, 860));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(860, 900));
+        LoadBrandIcons();
         AppWindow.Closing += OnClosing;
         _app.Controller.StatsChanged += () => DispatcherQueue.TryEnqueue(RefreshStats);
         RootGrid.Loaded += (_, _) => Populate();
+    }
+
+    /// <summary>从发布目录的 Assets 加载品牌图标，顶栏和关于页共用。</summary>
+    private void LoadBrandIcons()
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "app-icon.png");
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var bitmap = new BitmapImage(new Uri(path));
+            BrandIcon.Source = bitmap;
+            AboutBigIcon.Source = bitmap;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"加载品牌图标失败：{ex.Message}");
+        }
     }
 
     private void Populate()
@@ -45,7 +68,9 @@ public sealed partial class MainWindow : Window
         {
             HotkeyText.Text = _app.Settings.Hotkey;
             HotkeyPillText.Text = _app.Settings.Hotkey;
-            AboutVersionText.Text = typeof(App).Assembly.GetName().Version?.ToString() ?? "-";
+            var version = typeof(App).Assembly.GetName().Version?.ToString() ?? "-";
+            AboutVersionText.Text = "版本 " + version;
+            FooterVersionText.Text = version;
 
             try
             {
@@ -81,6 +106,7 @@ public sealed partial class MainWindow : Window
             }
 
             DeviceCombo.SelectedIndex = deviceIndex;
+            DeviceCountText.Text = $"{_devices.Count} 个可用输入设备";
 
             StartupToggle.IsOn = StartupService.IsEnabled();
             OverlayToggle.IsOn = _app.Settings.ShowOverlay;
@@ -119,16 +145,16 @@ public sealed partial class MainWindow : Window
         VoicePage.Visibility = tag == "voice" ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
-        var accent = Windows.UI.Color.FromArgb(0xFF, 0xF2, 0x74, 0x3A);
-        var accentSoft = Windows.UI.Color.FromArgb(0x1F, 0xF2, 0x74, 0x3A);
+        // 选中态对齐 Mac：中性灰底（ink.opacity(0.07)）+ 深色粗体字，强调色只用于图标和数字
+        var selectedBg = (Brush)Application.Current.Resources["TabSelectedBackgroundBrush"];
         var normal = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        var transparent = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
 
         foreach (var (button, key) in new[] { (TabOverview, "overview"), (TabVoice, "voice"), (TabAbout, "about") })
         {
             var active = string.Equals(key, tag, StringComparison.Ordinal);
-            button.Background = new SolidColorBrush(
-                active ? accentSoft : Windows.UI.Color.FromArgb(0, 0, 0, 0));
-            button.Foreground = active ? new SolidColorBrush(accent) : normal;
+            button.Background = active ? selectedBg : transparent;
+            button.Foreground = normal;
             button.FontWeight = active
                 ? Microsoft.UI.Text.FontWeights.SemiBold
                 : Microsoft.UI.Text.FontWeights.Normal;
@@ -227,13 +253,21 @@ public sealed partial class MainWindow : Window
         var stats = _app.Stats.Load();
         var today = stats.Day(DateTime.Now);
 
-        TotalCountText.Text = stats.TotalCount.ToString();
+        var avgPerUse = stats.TotalCount > 0 ? stats.TotalChars / stats.TotalCount : 0;
+        var activeDays = stats.Days.Count(day => day.Chars > 0);
+
         TotalCharsText.Text = stats.TotalChars.ToString();
+        TotalCharsCaption.Text = $"平均每次 {avgPerUse} 字";
         TotalSavedText.Text = FormatSaved(UsageStats.SavedSeconds(stats.TotalChars));
 
         TodayCountText.Text = (today?.Count ?? 0).ToString();
+        TodayCountCaption.Text = $"累计 {stats.TotalCount} 次";
         TodayCharsText.Text = (today?.Chars ?? 0).ToString();
-        TodaySavedText.Text = FormatSaved(UsageStats.SavedSeconds(today?.Chars ?? 0));
+
+        ActiveDaysText.Text = activeDays.ToString();
+        AvgPerUseText.Text = avgPerUse.ToString();
+        AvgPerUseCaption.Text = $"累计 {stats.TotalCount} 次";
+        FooterCountText.Text = $"累计使用 {stats.TotalCount} 次";
 
         HeroSummaryText.Text = (today?.Count ?? 0) > 0
             ? $"{today!.Count} 次语音输入 · 平均每次 {today.Chars / Math.Max(1, today.Count)} 字"

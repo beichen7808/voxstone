@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <Content Include="Assets\tray.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\app-icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- 未打包 WinUI 应用运行时按 resources.pri + XBF 加载 XAML。
