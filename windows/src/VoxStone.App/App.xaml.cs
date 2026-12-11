@@ -104,6 +104,9 @@ public partial class App : Application
             ? Path.Combine(senseRoot, "sensevoice")
             : null);
 
+        // auto 模式会把呼吸声、键盘声识别成韩文/日文，必须按用户设置锁定语种
+        SenseVoice.SpeechLanguage = Settings.Language;
+
         // 预览用的模型：tiny 中文识别质量太差（实测全是错字），
         // 按 small → base → tiny 的顺序挑第一个已下载的。
         // SenseVoice 在就不建 Whisper 预览：一个 190MB 的备胎只会在内存里白占地方。

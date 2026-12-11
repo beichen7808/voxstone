@@ -78,6 +78,22 @@ public sealed class SenseVoiceService : IDisposable
 
     public bool IsLoaded => _recognizer is not null;
 
+    /// <summary>
+    /// 识别语种。必须固定成用户设置的语言：auto 模式遇到呼吸声、键盘声时
+    /// 会把它当成韩文/日文吐出来（用户实测有幻听且乱蹦韩文）。
+    /// </summary>
+    public string SpeechLanguage { get; set; } = "zh";
+
+    private static string NormalizeLanguage(string? language) =>
+        (language ?? string.Empty).ToLowerInvariant() switch
+        {
+            "en" or "en-us" or "en-gb" => "en",
+            "ja" or "jp" => "ja",
+            "ko" or "kr" => "ko",
+            "yue" or "cantonese" => "yue",
+            _ => "zh",
+        };
+
     public string? LastError { get; private set; }
 
     public bool IsModelAvailable()
@@ -270,8 +286,7 @@ public sealed class SenseVoiceService : IDisposable
                 config.ModelConfig.SenseVoice = new OfflineSenseVoiceModelConfig
                 {
                     Model = modelPath,
-                    // auto 让中英混说也能识别，不必先猜语种
-                    Language = "auto",
+                    Language = NormalizeLanguage(SpeechLanguage),
                     // 把「一百二十三」改成「123」，和 Mac 版的输出习惯一致
                     UseInverseTextNormalization = 1,
                 };
@@ -351,10 +366,20 @@ public sealed class SenseVoiceService : IDisposable
         }
 
         var samples = new float[pcm.Length / 2];
+        double energy = 0;
         for (var i = 0; i < samples.Length; i++)
         {
             var sample = (short)(pcm[i * 2] | (pcm[i * 2 + 1] << 8));
             samples[i] = sample / 32768f;
+            energy += (double)samples[i] * samples[i];
+        }
+
+        // 近乎静音的片段直接当没人说话：CTC 在纯噪声上会“编”出一整句外语，
+        // 这是幻听的主要来源，比事后过滤更省事。
+        var rms = Math.Sqrt(energy / samples.Length);
+        if (rms < 0.004)
+        {
+            return string.Empty;
         }
 
         _decodeGate.Wait();
@@ -363,12 +388,42 @@ public sealed class SenseVoiceService : IDisposable
             using var stream = recognizer.CreateStream();
             stream.AcceptWaveform(16000, samples);
             recognizer.Decode(stream);
-            return stream.Result.Text ?? string.Empty;
+            var text = stream.Result.Text ?? string.Empty;
+            return IsWrongLanguage(text) ? string.Empty : text;
         }
         finally
         {
             _decodeGate.Release();
         }
+    }
+
+    /// <summary>
+    /// 中文模式下吐出一整句韩文/日文必然是幻听（模型把噪声当成了别的语言），
+    /// 整句丢弃比上屏一堆乱码好。
+    /// </summary>
+    private bool IsWrongLanguage(string text)
+    {
+        if (!NormalizeLanguage(SpeechLanguage).Equals("zh", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var foreign = 0;
+        var chinese = 0;
+        foreach (var c in text)
+        {
+            if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) ||
+                (c >= 0x3040 && c <= 0x30FF))
+            {
+                foreign++;
+            }
+            else if (c >= 0x4E00 && c <= 0x9FFF)
+            {
+                chinese++;
+            }
+        }
+
+        return foreign > 0 && chinese == 0;
     }
 
     public void Unload()
